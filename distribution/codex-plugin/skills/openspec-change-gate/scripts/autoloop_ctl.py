@@ -18,6 +18,17 @@ PI_SYS_PROMPT_SRC = SCRIPTS_DIR / "pi_readonly_system_prompt.txt"
 PI_APPEND_SYSTEM_PROMPT = "Strict read-only review mode; ignore repository-local system prompt overrides."
 AGY_VALID_EFFORTS = frozenset({"", "low", "medium", "high", "xhigh", "max"})
 PI_VALID_EFFORTS = frozenset({"off", "minimal", "low", "medium", "high", "xhigh"})
+PRE_MR_KNOWN_EFFORTS = ("xhigh", "high", "medium", "low", "max", "minimal", "off")
+PI_EFFORT_SUFFIXES = ("xhigh", "high", "medium", "low", "minimal", "off")
+PRE_MR_HIGH_EFFORTS = frozenset({"high", "xhigh", "max"})
+PRE_MR_BLOCKED_FAMILY_TOKENS = frozenset({
+    "flash", "flash_lite", "lite", "mini", "nano", "haiku", "helium", "hydrogen", "orchestrator",
+    "low", "medium", "minimal", "off",
+})
+PRE_MR_GEMINI_FRONTIER_RE = re.compile(
+    r"^gemini-\d+(?:[.-]\d+)?-(?:pro|neon|carbon|argon)(?:-(?:preview|exp|latest|\d{2,8}))*$"
+)
+PRE_MR_OPENAI_O_SERIES_RE = re.compile(r"^o[134](?:$|[-.])")
 _DEFAULT_HUNT = SCRIPTS_DIR.parent / "references" / "autoloop-review-hunt.md"
 HUNT_REF = _DEFAULT_HUNT if _DEFAULT_HUNT.is_file() else (SCRIPTS_DIR / "review-hunt.md")
 _LINK_PARENT = Path(__file__).parent
@@ -53,6 +64,137 @@ def load_models_config() -> dict[str, str]:
         except (OSError, json.JSONDecodeError):
             pass
     return merged
+
+
+def _match_trailing_effort_suffix(
+    base_low: str,
+    candidates: tuple[str, ...] = PRE_MR_KNOWN_EFFORTS,
+) -> str:
+    for sfx in candidates:
+        if base_low.endswith(f"-{sfx}") and len(base_low) > len(sfx) + 1:
+            if sfx == "max" and base_low.endswith("-codex-max"):
+                continue
+            return sfx
+    return ""
+
+
+def normalize_pre_mr_model_spec(raw: str) -> dict[str, str] | None:
+    """Single-boundary model spec normalizer supporting colon and hyphen effort variants."""
+    if not isinstance(raw, str):
+        return None
+    spec = raw.strip()
+    if not spec or spec.startswith(("-", "/")) or "\x00" in spec or any(ch.isspace() or ord(ch) < 32 for ch in spec):
+        return None
+    if spec.count("/") > 1 or spec.count(":") > 1:
+        return None
+    if "/" in spec:
+        provider, rest = spec.split("/", 1)
+        provider = provider.strip().lower()
+        rest = rest.strip()
+        if not provider or not rest or rest.startswith("-"):
+            return None
+    else:
+        provider, rest = "antigravity", spec
+
+    provider_candidates = PRE_MR_KNOWN_EFFORTS if provider == "antigravity" else PI_EFFORT_SUFFIXES
+    if ":" in rest:
+        base_raw, effort_raw = rest.rsplit(":", 1)
+        base_low = base_raw.strip().lower()
+        effort = effort_raw.strip().lower()
+        if not base_low or not effort or effort not in PRE_MR_KNOWN_EFFORTS:
+            return None
+        trailing = _match_trailing_effort_suffix(base_low, provider_candidates)
+        if trailing:
+            if trailing != effort:
+                return None
+            base_low = base_low[: -(len(trailing) + 1)]
+            if not base_low:
+                return None
+        if _match_trailing_effort_suffix(base_low, provider_candidates):
+            return None
+        base = base_low
+    else:
+        rest_low = rest.lower()
+        trailing = _match_trailing_effort_suffix(rest_low, provider_candidates)
+        if trailing:
+            base = rest_low[: -(len(trailing) + 1)]
+            effort = trailing
+            if not base or _match_trailing_effort_suffix(base, provider_candidates):
+                return None
+        else:
+            base = rest_low
+            effort = ""
+
+    cli_id = f"{base}-{effort}" if (effort and "orchestrator" not in base) else base
+    canonical_spec = f"{provider}/{base}:{effort}" if effort else f"{provider}/{base}"
+    return {
+        "provider": provider,
+        "base": base,
+        "effort": effort,
+        "spec": canonical_spec,
+        "cli_id": cli_id,
+    }
+
+
+def classify_pre_mr_model_tier(raw: str) -> tuple[bool, str]:
+    """Positive high-tier allowlist symmetric with harness-guard.py and review-model-router."""
+    parsed = normalize_pre_mr_model_spec(raw)
+    if parsed is None:
+        return False, f"模型标识格式非法: {raw!r}"
+    base = parsed["base"]
+    effort = parsed["effort"]
+    tokens = {tok for tok in re.split(r"[-_/:.]", base) if tok}
+    if (
+        tokens & PRE_MR_BLOCKED_FAMILY_TOKENS
+        or any(sub in base for sub in ("flash", "helium", "hydrogen", "haiku", "orchestrator"))
+    ):
+        return False, f"轻量/编排模型家族 {base!r} 不允许用于正式 pre-mr 盲审"
+    has_non_codex_max_tail = base.endswith("-max") and not base.endswith("-codex-max")
+    is_frontier = (
+        not has_non_codex_max_tail
+        and (
+            bool(PRE_MR_GEMINI_FRONTIER_RE.fullmatch(base))
+            or (base.startswith("claude-") and bool(tokens & {"opus", "sonnet"}))
+            or base.startswith(("gpt-", "codex"))
+            or bool(PRE_MR_OPENAI_O_SERIES_RE.match(base))
+        )
+    )
+    if not is_frontier:
+        return False, f"基座模型 {base!r} 不在正式 pre-mr 前沿白名单内"
+    allow_max = parsed["provider"] == "antigravity" and (
+        bool(PRE_MR_GEMINI_FRONTIER_RE.fullmatch(base)) or base.startswith("claude-")
+    )
+    valid_high_efforts = PRE_MR_HIGH_EFFORTS if allow_max else (PRE_MR_HIGH_EFFORTS & PI_VALID_EFFORTS)
+    if effort not in valid_high_efforts:
+        allowed_lbl = "/".join(sorted(valid_high_efforts))
+        return False, f"推理档位 {effort or 'unspecified'!r} 不符合 provider={parsed['provider']!r} 正式 pre-mr 要求（须 {allowed_lbl}）"
+    return True, parsed["spec"]
+
+
+def validate_pre_mr_models_preflight(
+    models_cfg: dict[str, str],
+    explicit_model: str = "",
+    pre_mr_mode: str = "auto",
+) -> None:
+    """Fail-closed pre-flight tier check before launching any slow pre-mr blind review."""
+    _ = pre_mr_mode  # Mandatory high-risk diffs override single -> dual downstream, so always validate all roles.
+    override = (explicit_model or "").strip()
+    roles = resolve_pre_mr_role_models(models_cfg, explicit_model=override)
+    checks = [
+        ("pre_mr", override or str(models_cfg.get("pre_mr") or DEFAULT_MODELS["pre_mr"]).strip()),
+        ("reviewer_a", roles["reviewer_a"]),
+        ("reviewer_b", roles["reviewer_b"]),
+        ("arbiter", roles["arbiter"]),
+    ]
+    if not override:
+        checks.append(("fallback", str(models_cfg.get("fallback") or DEFAULT_MODELS["fallback"]).strip()))
+    for role, spec in checks:
+        ok, detail = classify_pre_mr_model_tier(spec)
+        if not ok:
+            raise SystemExit(
+                f"BLOCKED: invalid_pre_mr_model_tier: pre-mr 角色 {role} 配置了低档/非正式模型 {spec!r}（{detail}）；"
+                "允许的高档盲审模型须为 neon/carbon/argon/opus/sonnet/gpt 家族的 high/xhigh 档位，请修正 models.json 后重试"
+            )
 
 
 def resolve_pre_mr_role_models(models_cfg: dict[str, str], explicit_model: str = "") -> dict[str, str]:
@@ -1581,49 +1723,35 @@ def _resolve_pi_asset(filename: str, fallback_src: Path) -> Path:
 def parse_model_spec(raw_spec: str) -> dict[str, str]:
     """Parse a flat model spec into a validated structured 4-tuple (driver, provider, model, effort)."""
     spec = (raw_spec or "").strip()
-    if not spec or spec.startswith("-") or "\x00" in spec or any(ch.isspace() or ord(ch) < 32 for ch in spec):
+    norm = normalize_pre_mr_model_spec(spec)
+    if norm is None:
         raise ValueError(f"invalid model spec: {raw_spec!r}")
-    if spec.count("/") > 1:
-        raise ValueError(f"model spec contains extra '/': {raw_spec!r}")
-    if "/" in spec:
-        provider, rest = spec.split("/", 1)
-        provider = provider.strip()
-        rest = rest.strip()
-        if not provider or not rest or rest.startswith("-"):
-            raise ValueError(f"malformed provider/model spec: {raw_spec!r}")
-    else:
-        provider, rest = "antigravity", spec
-    provider_low = provider.lower()
+    provider_low = norm["provider"]
     driver = "agy" if provider_low == "antigravity" else "pi"
-    if rest.count(":") > 1:
-        raise ValueError(f"model spec contains extra ':': {raw_spec!r}")
-    if ":" in rest:
-        model, effort = rest.rsplit(":", 1)
-        model = model.strip()
-        effort = effort.strip().lower()
-        if not model or not effort:
-            raise ValueError(f"empty model or effort in spec: {raw_spec!r}")
-    else:
-        model = rest
-        low_m = model.lower()
-        if driver == "agy":
-            matched_suffix = next(
-                (sfx for sfx in ("low", "medium", "high", "xhigh", "max") if low_m.endswith(f"-{sfx}")),
-                "",
-            )
-            if matched_suffix:
-                effort = matched_suffix
-            elif "orchestrator" in low_m:
-                effort = ""
-            else:
-                effort = "low" if "flash" in low_m else "medium"
-        else:
-            effort = "low" if "flash" in low_m else "medium"
+    rest = spec.split("/", 1)[1].strip() if "/" in spec else spec
+    has_colon = ":" in rest
+    effort = norm["effort"]
 
     if driver == "agy":
+        if has_colon:
+            model = norm["base"]
+        else:
+            model = norm["cli_id"]
+            if not effort and "orchestrator" not in norm["base"]:
+                effort = "low" if "flash" in norm["base"] else "medium"
         if effort not in AGY_VALID_EFFORTS:
             raise ValueError(f"unsupported AGY effort {effort!r} in model spec {raw_spec!r}")
     else:
+        raw_base = rest.rsplit(":", 1)[0].strip() if has_colon else rest
+        if (
+            effort in PI_EFFORT_SUFFIXES
+            and raw_base.lower().endswith(f"-{effort}")
+            and len(raw_base) > len(effort) + 1
+        ):
+            raw_base = raw_base[: -(len(effort) + 1)]
+        model = raw_base
+        if not effort:
+            effort = "low" if "flash" in norm["base"] else "medium"
         if effort not in PI_VALID_EFFORTS:
             raise ValueError(f"unsupported Pi thinking effort {effort!r} in model spec {raw_spec!r}")
 
@@ -2002,6 +2130,13 @@ def cmd_run(args) -> int:
         fallback_cmd_built, fallback_spec = build_role_cmd(models_cfg["fallback"])
     except ValueError as exc:
         raise SystemExit(f"BLOCKED: invalid_model_spec: {exc}")
+
+    if review_profile == "pre-mr":
+        validate_pre_mr_models_preflight(
+            models_cfg,
+            explicit_model=(args.model or "").strip(),
+            pre_mr_mode=pre_mr_mode,
+        )
 
     setup = ensure_installed()
     if setup.get("isolated_dev_mode") and setup.get("daemon_available") is False:

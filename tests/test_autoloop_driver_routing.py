@@ -91,6 +91,206 @@ class ModelSpecAndDriverBuilderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ctl.build_agy_cmd("openai-codex/gpt-6.3:high")
 
+    def test_preflight_blocks_low_tier_pre_mr_models_and_allows_carbon_argon_high_variants(self):
+        from unittest import mock
+
+        for allowed in (
+            "antigravity/gemini-4-carbon:high",
+            "gemini-4-carbon:high",
+            "gemini-4-carbon-high",
+            "antigravity/gemini-4-carbon:xhigh",
+            "gemini-4-carbon-xhigh",
+            "antigravity/gemini-4-argon:high",
+            "gemini-4-argon-high",
+            "antigravity/gemini-4-argon:xhigh",
+            "gemini-4-argon-xhigh",
+            "antigravity/gemini-4-neon:high",
+            "openai-codex/gpt-6.3:high",
+            "openai-codex/gpt-6.3-high",
+            "openai-codex/gpt-6.3-high:high",
+            "openai-codex/gpt-5.1-codex-max:high",
+            "openai-codex/gpt-5.1-codex-max-high",
+            "openai-codex/gpt-5.1-codex-max:xhigh",
+            "google/gemini-3.1-pro-preview:high",
+            "google/gemini-2.5-pro-preview-06-05:high",
+        ):
+            with self.subTest(allowed=allowed):
+                ok, _ = ctl.classify_pre_mr_model_tier(allowed)
+                self.assertTrue(ok, f"Expected pre-flight allow for {allowed}")
+
+        for blocked in (
+            "antigravity/gemini-4-carbon:medium",
+            "gemini-4-carbon-medium",
+            "gemini-4-carbon-low",
+            "gemini-4-carbon",
+            "antigravity/gemini-4-argon:medium",
+            "gemini-4-neon-medium",
+            "gemini-4-helium-high",
+            "gemini-4-hydrogen-high",
+            "claude-haiku-4-5-high",
+            "gemini-4-flash-high",
+            "gemini-pro-orchestrator-neon",
+            "gemini-4-carbon-low:high",
+            "antigravity/gemini-4-carbon-max:high",
+            "antigravity/gemini-4-carbon-max-high",
+            "claude-sonnet-5-5-minimal:high",
+            "claude-sonnet-5-5-minimal-high",
+            "gpt-5.4-low-minimal:high",
+            "claude-opus-4-6-off:high",
+            "openai-codex/gpt-6.3-max",
+            "openai-codex/gpt-5.4-max:high",
+            "openai-codex/gpt-5.4-max-high",
+            "openai-codex/gpt-6.3:max",
+            "openai-codex/gpt-6.3-low:high",
+            "openai-codex/gpt-6.3-low-high",
+            "dashscope/qwen3-max:medium",
+            "dashscope/qwen3-max-medium",
+            "dashscope/qwen3-max",
+            "openai-codex/gpt-5.1-codex-max",
+            "google/gemini-3.1-pro-preview:max",
+        ):
+            with self.subTest(blocked=blocked):
+                ok, _ = ctl.classify_pre_mr_model_tier(blocked)
+                self.assertFalse(ok, f"Expected pre-flight block for {blocked}")
+
+        # Single-source Pi hyphen, redundant-suffix & real -max model name consistency between parse_model_spec/build_role_cmd and preflight
+        for pi_hi_spec in ("openai-codex/gpt-6.3-high", "openai-codex/gpt-6.3-high:high"):
+            pi_cmd, pi_parsed = ctl.build_role_cmd(pi_hi_spec)
+            self.assertEqual(
+                (pi_parsed["driver"], pi_parsed["provider"], pi_parsed["model"], pi_parsed["effort"]),
+                ("pi", "openai-codex", "gpt-6.3", "high"),
+            )
+            self.assertEqual(pi_cmd[pi_cmd.index("--model") + 1], "gpt-6.3")
+            self.assertEqual(pi_cmd[pi_cmd.index("--thinking") + 1], "high")
+        for pi_max_spec, exp_prov, exp_model, exp_eff in (
+            ("openai-codex/gpt-5.1-codex-max:high", "openai-codex", "gpt-5.1-codex-max", "high"),
+            ("openai-codex/gpt-5.1-codex-max-high", "openai-codex", "gpt-5.1-codex-max", "high"),
+            ("openai-codex/gpt-5.1-codex-max:xhigh", "openai-codex", "gpt-5.1-codex-max", "xhigh"),
+            ("openai-codex/gpt-5.1-codex-max", "openai-codex", "gpt-5.1-codex-max", "medium"),
+            ("dashscope/qwen3-max:medium", "dashscope", "qwen3-max", "medium"),
+            ("dashscope/qwen3-max-medium", "dashscope", "qwen3-max", "medium"),
+            ("dashscope/qwen3-max", "dashscope", "qwen3-max", "medium"),
+        ):
+            with self.subTest(pi_max_spec=pi_max_spec):
+                pi_cmd, pi_parsed = ctl.build_role_cmd(pi_max_spec)
+                self.assertEqual(
+                    (pi_parsed["driver"], pi_parsed["provider"], pi_parsed["model"], pi_parsed["effort"]),
+                    ("pi", exp_prov, exp_model, exp_eff),
+                )
+                self.assertEqual(pi_cmd[pi_cmd.index("--provider") + 1], exp_prov)
+                self.assertEqual(pi_cmd[pi_cmd.index("--model") + 1], exp_model)
+                self.assertEqual(pi_cmd[pi_cmd.index("--thinking") + 1], exp_eff)
+        # Colon vs hyphen normalization equivalence across AGY and Pi providers
+        for col_spec, hyp_spec in (
+            ("dashscope/qwen3-max:medium", "dashscope/qwen3-max-medium"),
+            ("openai-codex/gpt-5.1-codex-max:high", "openai-codex/gpt-5.1-codex-max-high"),
+            ("antigravity/gemini-4-carbon:high", "antigravity/gemini-4-carbon-high"),
+        ):
+            self.assertEqual(ctl.normalize_pre_mr_model_spec(col_spec), ctl.normalize_pre_mr_model_spec(hyp_spec))
+        for bad_dual in (
+            "openai-codex/gpt-6.3:max",
+            "openai-codex/gpt-6.3-low:high",
+            "openai-codex/gpt-6.3-low-high",
+            "antigravity/gemini-4-carbon-max:high",
+            "antigravity/gemini-4-carbon-max-high",
+            "gemini-4-carbon-low:high",
+            "claude-sonnet-5-5-minimal:high",
+            "claude-sonnet-5-5-minimal-high",
+            "gpt-5.4-low-minimal:high",
+            "claude-opus-4-6-off:high",
+        ):
+            with self.subTest(bad_dual=bad_dual):
+                with self.assertRaises(ValueError):
+                    ctl.parse_model_spec(bad_dual)
+
+        # Direct preflight validation passes for carbon/argon high & xhigh variants (colon & hyphen)
+        ctl.validate_pre_mr_models_preflight(
+            {
+                "pre_mr": "antigravity/gemini-4-neon:xhigh",
+                "pre_mr_reviewer_a": "gemini-4-neon-high",
+                "pre_mr_reviewer_b": "antigravity/gemini-4-carbon:high",
+                "pre_mr_arbiter": "gemini-4-argon-xhigh",
+            }
+        )
+        ctl.validate_pre_mr_models_preflight(
+            {
+                "pre_mr": "gemini-4-carbon-xhigh",
+                "pre_mr_reviewer_a": "gemini-4-carbon-high",
+                "pre_mr_reviewer_b": "openai-codex/gpt-6.3-high",
+                "pre_mr_arbiter": "gemini-4-neon-xhigh",
+                "fallback": "gemini-4-neon-high",
+            }
+        )
+
+        # Direct preflight rejects low-tier models in any active role, including single mode (forced dual downstream) & fallback
+        for bad_cfg, mode, expected_role in (
+            ({"pre_mr": "antigravity/gemini-4-carbon:medium"}, "auto", "pre_mr"),
+            ({"pre_mr": "antigravity/gemini-4-neon:xhigh", "pre_mr_reviewer_b": "gemini-4-carbon-medium"}, "auto", "reviewer_b"),
+            ({"pre_mr": "antigravity/gemini-4-neon:xhigh", "pre_mr_reviewer_b": "antigravity/gemini-4-carbon:medium"}, "single", "reviewer_b"),
+            ({"pre_mr": "antigravity/gemini-4-neon:xhigh", "pre_mr_arbiter": "gemini-4-helium-high"}, "single", "arbiter"),
+            ({"pre_mr": "antigravity/gemini-4-neon:xhigh", "fallback": "antigravity/gemini-4-carbon:medium"}, "auto", "fallback"),
+            ({"pre_mr": "antigravity/gemini-4-neon:xhigh", "fallback": "gemini-4-flash-high"}, "single", "fallback"),
+        ):
+            with self.subTest(bad_cfg=bad_cfg, mode=mode):
+                with self.assertRaises(SystemExit) as cm:
+                    ctl.validate_pre_mr_models_preflight(bad_cfg, pre_mr_mode=mode)
+                self.assertIn("BLOCKED: invalid_pre_mr_model_tier", str(cm.exception))
+                self.assertIn(expected_role, str(cm.exception))
+
+        # Explicit valid high-tier --model overrides all 4 roles and disables fallback, so stale low-tier slots in models.json do NOT block
+        ctl.validate_pre_mr_models_preflight(
+            {
+                "pre_mr": "antigravity/gemini-4-carbon:medium",
+                "pre_mr_reviewer_b": "antigravity/gemini-4-carbon:medium",
+                "fallback": "antigravity/gemini-4-carbon:medium",
+            },
+            explicit_model="antigravity/gemini-4-neon:high",
+            pre_mr_mode="single",
+        )
+
+        # End-to-end cmd_run(--review-profile pre-mr, incl. --pre-mr-mode single) blocks BEFORE ensure_installed/emit
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            _init_temp_git_repo(repo)
+            req = root / "req.md"
+            req.write_text(
+                "---\n"
+                "id: demo-preflight\n"
+                "status: pending\n"
+                f"workdir: {repo}\n"
+                "verify_cmd: python3 -c \"print('OK')\"\n"
+                "---\n"
+                "# Demo\n\n"
+                "## 验收标准\n"
+                "- run() returns 2\n",
+                encoding="utf-8",
+            )
+            bad_models = root / "models.json"
+            bad_models.write_text(
+                json.dumps(
+                    {
+                        "fast": "antigravity/gemini-4-carbon:medium",
+                        "fast_escalated": "antigravity/gemini-4-neon:high",
+                        "pre_mr": "antigravity/gemini-4-neon:xhigh",
+                        "pre_mr_reviewer_a": "antigravity/gemini-4-neon:high",
+                        "pre_mr_reviewer_b": "antigravity/gemini-4-carbon:medium",
+                        "pre_mr_arbiter": "antigravity/gemini-4-neon:xhigh",
+                        "fallback": "antigravity/gemini-4-neon:high",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            for extra_args in ([], ["--pre-mr-mode", "single"]):
+                with mock.patch.dict(os.environ, {"HARNESS_MODELS_CONFIG": str(bad_models)}), \
+                     mock.patch.object(sys, "argv", ["autoloop_ctl.py", "run", "--cwd", str(repo), "--req", str(req), "--review-profile", "pre-mr", *extra_args]), \
+                     mock.patch.object(ctl, "ensure_installed") as m_ensure:
+                    with self.assertRaises(SystemExit) as cm:
+                        ctl.main()
+                    self.assertIn("BLOCKED: invalid_pre_mr_model_tier", str(cm.exception))
+                    self.assertIn("reviewer_b", str(cm.exception))
+                    m_ensure.assert_not_called()
+
     def test_build_role_cmd_routes_agy_and_pi_with_l0_flags(self):
         agy_cmd, agy_spec = ctl.build_role_cmd("antigravity/gemini-4-neon:high")
         self.assertEqual(agy_spec["driver"], "agy")
