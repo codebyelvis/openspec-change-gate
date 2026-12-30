@@ -1435,50 +1435,36 @@ class AutoloopIntentScopeGatesTests(unittest.TestCase):
             self.assertEqual(rc_plan, 0)
             plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
             self.assertEqual(plan_data["targets"]["antigravity-cli"]["selection"], "not-applicable")
-            self.assertEqual(plan_data["selection"]["excluded_targets"], ["antigravity-cli"])
+            self.assertEqual(plan_data["targets"]["grok-cli"]["selection"], "not-applicable")
+            self.assertEqual(plan_data["selection"]["excluded_targets"], ["antigravity-cli", "grok-cli"])
 
-            # Direct apply on excluded target must fail closed
-            rc_excl_apply = sync_mod.main(
-                [
-                    "apply",
-                    "--target", "antigravity-cli",
-                    "--plan", str(plan_path),
-                    "--backup-root", str(bk_root),
-                    "--transaction-receipt", str(tx_root / "antigravity-cli.json"),
-                ]
-            )
-            self.assertNotEqual(rc_excl_apply, 0)
+            # Direct apply on excluded targets must fail closed
+            for excl_tid in ("antigravity-cli", "grok-cli"):
+                rc_excl_apply = sync_mod.main(
+                    [
+                        "apply",
+                        "--target", excl_tid,
+                        "--plan", str(plan_path),
+                        "--backup-root", str(bk_root),
+                        "--transaction-receipt", str(tx_root / f"{excl_tid}.json"),
+                    ]
+                )
+                self.assertNotEqual(rc_excl_apply, 0)
 
-            # verify-prestate --target all covers only active 3 targets
+            # verify-prestate --target all covers only active 2 targets
             buf_pre = io.StringIO()
             with redirect_stdout(buf_pre):
                 rc_pre = sync_mod.main(["verify-prestate", "--plan", str(plan_path), "--target", "all"])
             self.assertEqual(rc_pre, 0)
-            self.assertEqual(json.loads(buf_pre.getvalue())["targets"], ["codex", "pi", "grok-cli"])
+            self.assertEqual(json.loads(buf_pre.getvalue())["targets"], ["codex", "pi"])
 
-            # Complete transaction across codex -> pi -> grok-cli
-            grok_inspect = sync_dir / "grok-inspect.json"
-            grok_inspect.write_text(
-                json.dumps(
-                    {
-                        "skills": [
-                            {"name": "openspec-change-gate", "source": {"type": "user", "path": str((specs["grok"][0] / "openspec-change-gate/SKILL.md").resolve())}},
-                            {"name": "codex-brief-antigravity-review", "source": {"type": "user", "path": str((specs["grok"][0] / "codex-brief-antigravity-review/SKILL.md").resolve())}},
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            grok_inspect.chmod(0o600)
-
-            for tid in ("codex", "pi", "grok-cli"):
+            # Complete transaction across codex -> pi
+            for tid in ("codex", "pi"):
                 rcpt = tx_root / f"{tid}.json"
                 with redirect_stdout(io.StringIO()):
                     self.assertEqual(sync_mod.main(["apply", "--target", tid, "--plan", str(plan_path), "--backup-root", str(bk_root), "--transaction-receipt", str(rcpt)]), 0)
                     self.assertEqual(sync_mod.main(["verify", "--target", tid, "--plan", str(plan_path), "--transaction-receipt", str(rcpt)]), 0)
                     disc_args = ["verify-discovery", "--target", tid, "--plan", str(plan_path), "--transaction-receipt", str(rcpt)]
-                    if tid == "grok-cli":
-                        disc_args.extend(["--inspect-json", str(grok_inspect), "--consume"])
                     self.assertEqual(sync_mod.main(disc_args), 0)
                     self.assertEqual(sync_mod.main(["commit-target", "--target", tid, "--plan", str(plan_path), "--transaction-receipt", str(rcpt)]), 0)
 
@@ -1487,8 +1473,8 @@ class AutoloopIntentScopeGatesTests(unittest.TestCase):
                 rc_all = sync_mod.main(["verify-all", "--plan", str(plan_path), "--transaction-root", str(tx_root)])
             self.assertEqual(rc_all, 0)
             all_res = json.loads(buf_all.getvalue())
-            self.assertEqual(all_res["targets"], ["codex", "pi", "grok-cli"])
-            self.assertEqual(all_res["not_applicable_targets"], ["antigravity-cli"])
+            self.assertEqual(all_res["targets"], ["codex", "pi"])
+            self.assertEqual(all_res["not_applicable_targets"], ["antigravity-cli", "grok-cli"])
 
 
 class AutoloopMatchStaleFilterTests(unittest.TestCase):

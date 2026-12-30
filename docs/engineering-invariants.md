@@ -25,7 +25,8 @@ required phrase still exists somewhere in the portable file set.
 
 Loading pointer: agents read this file through `AGENTS.md`; executable policy
 and completion order remain canonical in `SKILL.md` and
-`references/project-learning-closeout.md`.
+`references/completion-and-evidence.md#learning-enforcement` (historical v1
+source archived at `docs/legacy-v1/references/project-learning-closeout.md`).
 
 ## Hashed Review lineage must parse the exact verified artifact bytes
 
@@ -62,7 +63,9 @@ and negative tests for parent-content drift, leaf/intermediate symlinks, and
 reviewer replacement or identity reuse.
 
 Loading pointer: agents read this file through `AGENTS.md`; the normative Review
-contract remains in `references/approved-implementation-workflow.md`.
+contract remains in `references/completion-and-evidence.md` and
+`references/proposal-workflow.md` (historical v1 source archived at
+`docs/legacy-v1/references/approved-implementation-workflow.md`).
 
 ## Validation fixtures must be valid in every supported parser mode
 
@@ -316,9 +319,10 @@ bytes; CLI cleanup tests cover arbitrary caller names and failure without PASS
 publication. The seven-case native runner reports only its projected-instruction
 scope and never upgrades that evidence to native Skill loading.
 
-Loading pointer: `references/local-instruction-checkpoint.md` (Native agent
-consumption), reachable from SKILL's existing affected-instructions row; existing
-adapter and synchronization references point to this same owner.
+Loading pointer: historical v1 spec archived at
+`docs/legacy-v1/references/local-instruction-checkpoint.md` (Native agent
+consumption); active routing resides in `SKILL.md` and
+`references/cross-cli-sync.md`.
 
 ## Authorization, evidence freshness and presentation are separate checks
 
@@ -357,11 +361,13 @@ presence cannot establish a model's decision. The matched forward record
 proves the observed compact-table regression without inventing baseline
 failures for cases the old rules already handled correctly.
 
-Loading pointer: this file is linked from AGENTS. Normative owners remain
-`SKILL.md`, `references/confirmation-lease.md`,
-`references/approved-implementation-workflow.md`,
-`references/step-evidence-gate.md` and
-`references/local-instruction-checkpoint.md`.
+Loading pointer: this file is linked from AGENTS. Active normative owners are
+`SKILL.md`, `references/proposal-workflow.md`, and
+`references/completion-and-evidence.md` (historical v1 owners archived at
+`docs/legacy-v1/references/confirmation-lease.md`,
+`docs/legacy-v1/references/approved-implementation-workflow.md`,
+`docs/legacy-v1/references/step-evidence-gate.md`, and
+`docs/legacy-v1/references/local-instruction-checkpoint.md`).
 
 ## Approved copy boundaries and closure facts stay distinct
 
@@ -424,7 +430,12 @@ Counterexample: Gate 0 lacks task classification, so an agent halts arbitrarily 
 
 Mechanical enforcement: `tests/test_workflow_rules.py` tests Gate 0 task type presence, budget fallback text, pre-existing debt `BLOCKED` transition, two-failure completion bounds, and delegated review continuity, along with negative mutation regressions.
 
-Loading pointer: agents read this file through `AGENTS.md`. Normative owners are `SKILL.md`, `references/step-evidence-gate.md`, `references/completion-contract.md`, `references/confirmation-lease.md`, and `references/approved-implementation-workflow.md`.
+Loading pointer: agents read this file through `AGENTS.md`. Active normative
+owners are `SKILL.md` and `references/completion-and-evidence.md` (historical
+v1 owners archived at `docs/legacy-v1/references/step-evidence-gate.md`,
+`docs/legacy-v1/references/completion-contract.md`,
+`docs/legacy-v1/references/confirmation-lease.md`, and
+`docs/legacy-v1/references/approved-implementation-workflow.md`).
 
 ## Plan-anchored cohesive execution, lazy state, and commit-style parity
 
@@ -436,14 +447,21 @@ Invariant:
 - Execution defaults to coarse-grained cohesive business batches (`Single Cohesive Batch` for single-slice changes). Inside an approved batch, the executor iterates freely on implementation and tests without standalone `red-green.json` or `native-green.json` files, recording a concise inline RED-to-GREEN proof (failing test name, non-zero exit code, and one-line failure summary before the fix, followed by exit code `0`) in a single consolidated Verification & Review report.
 - A localized bugfix restoring intended behavior may use Direct Change without a pre-existing spec path when backed by a failing-then-passing regression test, no external API/schema/permission/lifecycle change, and scope bounded by the local diff.
 - Local `compact` and `standard` changes create `docs/agent-collab/<change-id>/status.md` lazily only before an intentional stop, compaction, or cross-window/external handoff; local `strict` and `self-evolution` changes create `status.md` at approval and refresh at review/completion boundaries rather than every micro-step. Exclude `CHANGELOG.md`, task ledgers, and historical Review/Evidence reports from `verified_revision.inputs` so closeout edits never trigger self-hash invalidation loops.
-- `references/approved-implementation-workflow.md` partitions its everyday execution trunk from cold-path recovery sections (`Project Session Resume`, blocked-context amendment, control-plane rebind/return) via `<!-- COLD_PATH_START` in place rather than adding extra portable manifest files.
+- `docs/legacy-v1/references/approved-implementation-workflow.md` (historical v1 archive) partitions its everyday execution trunk from cold-path recovery sections (`Project Session Resume`, blocked-context amendment, control-plane rebind/return) via `<!-- COLD_PATH_START` in place rather than adding extra portable manifest files.
 - Before executing an authorized `git commit`, always inspect `git log` to match the repository's established commit message convention (Chinese `type(变更门禁): summary` plus structured bullet points for multi-file governance changes) rather than defaulting to a terse one-line English subject.
 
 Counterexample: an agent writes duplicate `implementation-plan.md`, `preflight-full.json`, `red-green.json`, and `native-green.json` files for a single-slice local change; includes `CHANGELOG.md` and review reports in `verified_revision.inputs` so updating closeout evidence invalidates the verified revision seventeen times; splits `approved-implementation-workflow.md` into a new file that breaks 40+ routing assertions; or commits a 24-file architectural change with a one-line English commit message ignoring `git log` history.
 
 Mechanical enforcement: `tests/test_workflow_rules.py:SkillIterationEntryTests.test_streamline_plan_anchored_execution_invariants` and `test_delegated_review_and_closed_loop_continuity` verify the four-anchor rule, cohesive batch inline RED-to-GREEN proof, three-condition bugfix Direct Change, `verified_revision.inputs` exclusions, `<!-- COLD_PATH_START` marker, `grok-cc` removal, and negative mutation regressions. Commit-style parity is verified via adversarial Review scenario on the 2026-11-04 candidate card.
 
-Loading pointer: agents read this file through `AGENTS.md`. Normative owners are `SKILL.md`, `references/approved-implementation-workflow.md`, `references/direct-change-rule.md`, `references/step-evidence-gate.md`, and `references/completion-contract.md`.
+Loading pointer: agents read this file through `AGENTS.md`. Active normative
+owners are `SKILL.md`, `references/openspec-decision-rule.md`,
+`references/proposal-workflow.md`, and `references/completion-and-evidence.md`
+(historical v1 owners archived at
+`docs/legacy-v1/references/approved-implementation-workflow.md`,
+`docs/legacy-v1/references/direct-change-rule.md`,
+`docs/legacy-v1/references/step-evidence-gate.md`, and
+`docs/legacy-v1/references/completion-contract.md`).
 
 ## Dual-mode headless cross-review, validator-delegated next-action query, and post-receipt closeout recording
 
@@ -459,7 +477,11 @@ Counterexample: a headless review command passes `--dangerously-skip-permissions
 
 Mechanical enforcement: `tests/test_workflow_rules.py:ClosedLoopRuntimeRoutingTests.test_dual_mode_headless_cli_cross_review_and_closed_loop_chaining` and `tests/test_next_action.py:NextActionQueryTests` (`test_imports_single_source_of_truth_from_validate_core_gates`, `test_transition_decisions_delegate_exclusively_to_validate_transition`) enforce dual-mode routing and zero duplicated transition logic.
 
-Loading pointer: agents read this file through `AGENTS.md`. Normative owners are `references/agent-capability-routing.md`, `references/approved-implementation-workflow.md`, `scripts/validate_core_gates.py`, and `scripts/next_action.py`.
+Loading pointer: agents read this file through `AGENTS.md`. Active normative
+owners are `SKILL.md`, `references/completion-and-evidence.md`,
+`scripts/validate_core_gates.py`, and `scripts/next_action.py` (historical v1
+owners archived at `docs/legacy-v1/references/agent-capability-routing.md` and
+`docs/legacy-v1/references/approved-implementation-workflow.md`).
 
 ## Explicit entry and lazy role context must agree with every consumer
 

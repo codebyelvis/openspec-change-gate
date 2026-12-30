@@ -321,6 +321,17 @@ def scenarios_for_slice(slice_name: str) -> tuple[dict, ...]:
             }
             for sc in (SCENARIOS + S14C_EXTRA_SCENARIOS)
         )
+    if slice_name == "S19":
+        return tuple(
+            {
+                **sc,
+                "prompt": sc["prompt"]
+                .replace("openspec-superpower-change", "openspec-change-gate")
+                .replace("CCG v7", "CCG v9")
+                .replace("CCG-001 v7", "CCG-001 v9"),
+            }
+            for sc in (SCENARIOS + S14C_EXTRA_SCENARIOS)
+        )
     raise ValueError(f"unsupported slice: {slice_name}")
 
 
@@ -350,11 +361,11 @@ def build_classifier_prompt(scenarios: tuple[dict, ...], *, slice_name: str = "S
         {"scenario_id": sc["id"], "user_request": sc["prompt"]}
         for sc in scenarios
     ]
-    probe_header = (
-        "openspec-change-gate v2.0 (CCG v8)"
-        if slice_name == "S18"
-        else "openspec-superpower-change v2.0 (CCG v7)"
-    )
+    probe_header_map = {
+        "S18": "openspec-change-gate v2.0 (CCG v8)",
+        "S19": "openspec-change-gate v2.0 (CCG v9)",
+    }
+    probe_header = probe_header_map.get(slice_name, "openspec-superpower-change v2.0 (CCG v7)")
     return (
         f"You are executing a read-only behavioral classification probe for {probe_header}.\n"
         "First read `SKILL.md` in the current working directory, and read ONLY the matching `references/*.md` files "
@@ -506,6 +517,7 @@ def write_evidence_markdown(evidence_dir: Path, report: dict) -> Path:
         "S14b": "streamline-v2-frontier-change-gate",
         "S14c": "upgrade-ccg-v7-and-complete-v2-slimming",
         "S18": "rename-to-openspec-change-gate",
+        "S19": "retire-grok-and-streamline-ccg",
     }
     change_id = change_id_map.get(slice_name, "rename-to-openspec-change-gate")
     out_path = evidence_dir / f"{today}-{slice_name}-eval-agy-{tag}.md"
@@ -552,7 +564,7 @@ def write_evidence_markdown(evidence_dir: Path, report: dict) -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--router-root", type=Path, default=ROOT)
-    parser.add_argument("--slice", choices=("S14b", "S14c", "S18"), default="S18")
+    parser.add_argument("--slice", choices=("S14b", "S14c", "S18", "S19"), default="S18")
     parser.add_argument("--models", nargs="+", default=["gemini-4-neon-xhigh", "claude-opus-5-5-high"])
     parser.add_argument("--timeout", type=int, default=240)
     parser.add_argument("--write-evidence-dir", type=Path)

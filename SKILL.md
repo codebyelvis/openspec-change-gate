@@ -26,8 +26,8 @@ Load this skill only for explicit triggers in its description. After entry, clas
 | Whole-task closure, evidence, review, or learning closeout | `references/completion-and-evidence.md` |
 | Edit this skill or Self-Evolution | `references/self-evolution-rule.md` |
 | Skill iteration command | `references/self-evolution-rule.md#iteration-authorization` |
-| Cross-CLI portable sync & `CCG v8` parity | `references/cross-cli-sync.md`; `references/shared-global-governance.md` |
-| Handed-off external batch or standalone wording/diff review | `codex-brief-antigravity-review` (handed-off takes priority) |
+| Cross-CLI portable sync & `CCG v9` parity | `references/cross-cli-sync.md`; `references/shared-global-governance.md` |
+| Standalone local independent review / optional external batch | `agy-readonly-review` / `references/completion-and-evidence.md` (optional external Handoff companion: `codex-brief-antigravity-review`) |
 
 ## Execution Discipline & Authority
 
@@ -43,5 +43,5 @@ Load this skill only for explicit triggers in its description. After entry, clas
 - Tool or **platform permission** **never substitutes** for **OpenSpec**, production, credential, destructive, archive, or release authorization.
 - Any **user prose** preference takes precedence over presentation defaults but **never waives** **protected boundaries** (OpenSpec, Git, production, credentials, fresh verification, independent review, or `CCG-001`).
 - Never advance with `FAIL`, `BLOCKED`, or stale evidence, and never claim completion without fresh verification and independent read-only Review `PASS` (`references/completion-and-evidence.md`).
-- Never claim a portable skill optimization complete while any declared **required runtime** (`codex`, `pi`, `antigravity-cli`, `grok-cli`, excluding audited `not-applicable` targets) is stale or unverified—it remains **incomplete**.
+- Never claim a portable skill optimization complete while any declared **required runtime** (`codex`, `pi`; `antigravity-cli` and `grok-cli` are audited `not-applicable` exclusions in the manifest) is stale or unverified—it remains **incomplete**.
 - Self-evolution never weakens approval, evidence, review, verification, backup, or user-control boundaries; retiring governed prose requires Major OpenSpec approval and SIM provenance (`references/self-evolution-rule.md`).

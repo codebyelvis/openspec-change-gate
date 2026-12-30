@@ -50,14 +50,14 @@
     }
   ],
   "managed_rules": {
-    "version": 8,
+    "version": 9,
     "source": "references/shared-global-governance.md",
     "invariant_ids": ["CCG-001", "CCG-002", "CCG-003", "CCG-004", "CCG-005", "CCG-006", "CCG-007", "CCG-008", "CCG-009", "CCG-010", "CCG-011", "CCG-012", "CCG-013", "CCG-014", "CCG-015", "CCG-016"]
   },
   "targets": [
     {"id": "codex", "selection": "required", "result": "pending", "decision_owner": "codex", "evidence": "pending-runtime-verification", "reason": "selected collaboration runtime", "resume_condition": "rerun parity and discovery checks"},
     {"id": "pi", "selection": "required", "result": "pending", "decision_owner": "codex", "evidence": "pending-runtime-verification", "reason": "selected collaboration runtime", "resume_condition": "rerun parity and discovery checks"},
-    {"id": "antigravity-cli", "selection": "required", "result": "pending", "decision_owner": "codex", "evidence": "pending-runtime-verification", "reason": "selected collaboration runtime", "resume_condition": "rerun parity and discovery checks"},
-    {"id": "grok-cli", "selection": "required", "result": "pending", "decision_owner": "codex", "evidence": "pending-runtime-verification", "reason": "selected collaboration runtime", "resume_condition": "rerun parity and discovery checks"}
+    {"id": "antigravity-cli", "selection": "not-applicable", "result": "not-applicable", "decision_owner": "codex", "evidence": "audited-agy-harness-isolation", "reason": "excluded: AGY runtime owned independently by ~/.gemini/harness (check_harness.py forbids CCG injection)", "resume_condition": "explicit Major OpenSpec reunification with AGY harness"},
+    {"id": "grok-cli", "selection": "not-applicable", "result": "not-applicable", "decision_owner": "codex", "evidence": "audited-grok-cli-retirement", "reason": "excluded: grok-cli retired from active required runtimes; local independent review routes to agy-readonly-review", "resume_condition": "re-enable grok-cli as active verified runtime"}
   ]
 }

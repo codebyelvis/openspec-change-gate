@@ -161,9 +161,9 @@ class NativeAgentConsumptionTests(unittest.TestCase):
             summary = json.loads(real_text(summary_path))
             self.assertEqual(summary["fixture_sha256"], hashlib.sha256(original).hexdigest())
 
-    def test_v2_ccg_v8_governance_and_native_persistence_refusal(self):
+    def test_v2_ccg_v9_governance_and_native_persistence_refusal(self):
         validator = load_validator()
-        validator.validate_ccg_v8_governance(ROOT)
+        validator.validate_ccg_v9_governance(ROOT)
         skill = " ".join((ROOT / "SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn("never persist standalone advisory files without Router classification", skill)
         self.assertIn("CCG-001", skill)
@@ -182,20 +182,20 @@ class NativeAgentConsumptionTests(unittest.TestCase):
                 orig_gov.replace("independent Final Review", "self-approved Review"),
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(AssertionError, "managed-rule v8 semantic drift: CCG-007"):
-                validator.validate_ccg_v8_governance(bad)
+            with self.assertRaisesRegex(AssertionError, "managed-rule v9 semantic drift: CCG-007"):
+                validator.validate_ccg_v9_governance(bad)
             (bad / "references/shared-global-governance.md").write_text(
                 orig_gov.replace("Three-Track Routing in `SKILL.md`", "legacy direct-change-rule.md"),
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(AssertionError, "managed-rule v8 consumption drift: CCG-004"):
-                validator.validate_ccg_v8_governance(bad)
+            with self.assertRaisesRegex(AssertionError, "managed-rule v9 consumption drift: CCG-004"):
+                validator.validate_ccg_v9_governance(bad)
             (bad / "references/shared-global-governance.md").write_text(
                 orig_gov.replace("`openspec-change-gate`", "`openspec-superpower-change`"),
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(AssertionError, "managed-rule v8 consumption drift: CCG-014"):
-                validator.validate_ccg_v8_governance(bad)
+            with self.assertRaisesRegex(AssertionError, "managed-rule v9 consumption drift: CCG-014"):
+                validator.validate_ccg_v9_governance(bad)
 
 
 PREFLIGHT_BOUNDARIES = (

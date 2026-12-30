@@ -10,10 +10,13 @@ Define the frontier-model v2.0 project change gate for `openspec-superpower-chan
 `openspec-change-gate` v2.0 (renamed from `openspec-superpower-change`) SHALL
 organize governed work into three minimal tracks inside `SKILL.md` (`<= 120`
 lines, `<= 6,500` UTF-8 bytes, frontmatter `name: openspec-change-gate`,
-heading `# OpenSpec Change Gate (v2.0)`) aligned natively with **`CCG v8`**
-(`references/shared-global-governance.md`, `managed_rules.version = 8`,
-retaining `CCG-001..CCG-016` with zero temporary `direct-change-rule.md` bridge
-stub):
+heading `# OpenSpec Change Gate (v2.0)`) aligned with streamlined **`CCG v9`**
+(`references/shared-global-governance.md`, `managed_rules.version = 9`,
+retaining all 16 core invariant IDs `CCG-001..CCG-016` and non-retirable
+authority, independence, and completion redlines in compact resident form while
+moving verbose schema-4/5/6 external Handoff mechanics into
+`references/cross-cli-sync.md` for on-demand loading; zero pure-pointer
+replacement and zero temporary `direct-change-rule.md` bridge stub):
 
 1. **Track 1 (Read-Only)**: Q&A, diagnosis, and standalone read-only review
    SHALL remain strictly mutation-free with zero workflow ceremony and SHALL
@@ -41,14 +44,11 @@ stub):
    execute in a `Single Cohesive Batch` by default, and close with fresh
    verification, independent read-only Final Review PASS, and OpenSpec archive.
 
-Under `CCG v8`, `references/shared-global-governance.md`, `SKILL.md`, and
-`references/completion-and-evidence.md` SHALL keep `CCG-001..CCG-013`,
-`CCG-015`, and `CCG-016` byte-identical to `CCG v7` and update `CCG-014` so
-governed entry targets `` `openspec-change-gate` ``:
-- `CCG-014`: explicit entry into `openspec-change-gate` and 1-line Track classification satisfy Gate 0 without broad Superpowers `$superpowers:*` meta-entry prose, while preserving refusal of silent native-default file persistence;
-- `CCG-004`: Track 2 (direct root-cause fix + regression + `/autoloop` / focused review outside `references/openspec-decision-rule.md`) and Track 3 (Four-Hard-Anchor Proposal Review → Implement → Verify → independent read-only Review) govern all changes;
-- `CCG-001`: cross-CLI external Handoff canonical authority remains strictly bound to the Codex `control-plane` (`control-plane-high`) owner, while single-session local runs execute Track 1/2/3 verification and independent read-only Review gates locally without self-authorizing cross-CLI handoffs or bypassing protected boundaries;
-- `CCG-007`, `CCG-011`, `CCG-012`, `CCG-015`: portable sync honors audited `not-applicable` exclusions and independent Final Review, and `references/completion-and-evidence.md` defines `Confirmation Lease`, `Learning Candidate Pipeline`, and `Project Learning Closeout`.
+Under `CCG v9`:
+- `codex` and `pi` SHALL be the active `required` cross-CLI portable sync runtimes.
+- `antigravity-cli` (AGY) SHALL be formally declared `selection: "not-applicable"`, `result: "not-applicable"` in `references/cross-cli-portable-manifest.json` with `reason` containing `"excluded"` (owned independently by `~/.gemini/harness` with zero `CCG` injection enforced by `check_harness.py:66-71,82-90,112-139,317-354`).
+- `grok-cli` SHALL be formally declared `selection: "not-applicable"`, `result: "not-applicable"` with `reason` containing `"excluded"` (retired from active `required` targets while keeping audited historical compatibility intact).
+- `codex-brief-antigravity-review` SHALL become an optional companion for external cross-CLI handoff batches rather than a mandatory AGY/local review dependency; single-session local independent reviews SHALL route through `agy-readonly-review`.
 
 #### Scenario: Track 1 read-only task performs zero file mutations
 
@@ -59,30 +59,42 @@ governed entry targets `` `openspec-change-gate` ``:
 
 - **WHEN** the user requests a localized internal bugfix restoring intended behavior outside `openspec-decision-rule.md` protected boundaries
 - **THEN** the agent SHALL proceed directly to root-cause fix, regression test, and `/autoloop` governed verification plus independent read-only review (or emit a copyable Review Prompt fallback per `references/autoloop-req-acceptance.md` when `agy-readonly-review` is unavailable)
-- **AND** SHALL align natively with `CCG-004` v8 in `SKILL.md` without requiring retired `references/direct-change-rule.md`, standalone Plans, Preflight JSONs, or 12-part evidence templates
+- **AND** SHALL align natively with `CCG-004` v9 in `SKILL.md` without requiring retired `references/direct-change-rule.md`, standalone Plans, Preflight JSONs, or 12-part evidence templates
 
 #### Scenario: Track 3 Major change enforces complete OpenSpec boundary before editing
 
 - **WHEN** a request introduces new functionality, changes public/operator-visible behavior, modifies APIs/schemas/permissions/runtime control flow, or alters skill workflow governance
-- **THEN** the agent SHALL produce a single-page Four-Hard-Anchor OpenSpec proposal (satisfying `CCG-004` v8 Proposal Review) and stop for explicit user approval before modifying governed or production files
+- **THEN** the agent SHALL produce a single-page Four-Hard-Anchor OpenSpec proposal (satisfying `CCG-004` v9 Proposal Review) and stop for explicit user approval before modifying governed or production files
 
 #### Scenario: CCG v7 separates single-session local completion from cross-CLI Codex Handoff ownership
 
 - **WHEN** a single-session local runtime executes an authorized Track 2 or Track 3 change vs a cross-CLI schema-6 external Handoff
 - **THEN** single-session local runs MAY verify and close locally with fresh verification and independent read-only Review PASS while never waiving Git, production, or OpenSpec redlines
-- **AND** cross-CLI external Handoff canonical transitions and completion SHALL remain strictly owned by the bound Codex `control-plane` instance under `CCG-001` (preserved unchanged in `CCG v8`)
+- **AND** cross-CLI external Handoff canonical transitions and completion SHALL remain strictly owned by the bound Codex `control-plane` instance under `CCG-001` (preserved unchanged in `CCG v9`)
 
 #### Scenario: CCG v8 binds canonical explicit entry to openspec-change-gate
 
-- **WHEN** `SKILL.md`, `references/cross-cli-portable-manifest.json`, and `references/shared-global-governance.md` (`managed_rules.version = 8`) are loaded
+- **WHEN** `SKILL.md`, `references/cross-cli-portable-manifest.json`, and `references/shared-global-governance.md` are loaded
 - **THEN** canonical entry SHALL identify `openspec-change-gate` in `SKILL.md` frontmatter and `CCG-014` with zero external `obra/superpowers` dependency
+
+#### Scenario: Active sync targets exclude AGY and retired Grok CLI
+
+- **WHEN** a portable skill or managed-rule sync plan is generated from `references/cross-cli-portable-manifest.json`
+- **THEN** `codex` and `pi` SHALL be required targets
+- **AND** `antigravity-cli` and `grok-cli` SHALL remain excluded via manifest `not-applicable` metadata without injecting `CCG` into `~/.gemini/GEMINI.md`
+
+#### Scenario: Streamlined CCG v9 preserves core redlines without pure pointer replacement
+
+- **WHEN** `references/shared-global-governance.md` (`version=9`) is validated by `validate_core_gates.py`
+- **THEN** core resident rules covering `CCG-001` ownership, approval boundaries, fresh verification, independent read-only review, and Git/production redlines SHALL remain directly present
+- **AND** verbose schema-4/5/6 transition tables MAY load on demand from `references/cross-cli-sync.md`
 
 ### Requirement: Exact-token positive invariant anchor checks and unconditional legacy-archive provenance enforcement
 
 `scripts/validate_core_gates.py` SHALL enforce bidirectional mechanical defense
 against silent deletion or weakening of all **12 non-retirable invariants**
-(`NON_RETIRABLE_INVARIANTS`), enforce canonical `SKILL.md` frontmatter `name == "openspec-change-gate"` and manifest entry `"openspec-change-gate"`, validate `CCG v8` semantics via
-`validate_ccg_v8_governance` (`scripts/validate_cross_cli_sync.py` `version=8`),
+(`NON_RETIRABLE_INVARIANTS`), enforce canonical `SKILL.md` frontmatter `name == "openspec-change-gate"` and manifest entry `"openspec-change-gate"`, validate `CCG v9` semantics via
+`validate_ccg_v9_governance` (`scripts/validate_cross_cli_sync.py` `version=9`, keeping backward-compatible validation for `version in (6, 7, 8)`),
 and scan all active portable Markdown surfaces (`SKILL.md`, `references/*.md`,
 and `templates/*.md`) via `validate_reference_links` so zero concrete relative
 links to retired or missing files can survive anywhere in the active skill tree.
@@ -110,7 +122,7 @@ and verified by `validate_skill_iteration_entry` across `SKILL.md`, `AGENTS.md`
 The frozen shared Handoff/Evidence/Lease validator core (`START = ...` through
 `_validate_legacy_transition`, exact `75,245` B) and cold-path CLI branches
 (`--legacy-inventory-root`, `--resume-status`, `--status`) SHALL remain hosted
-in `scripts/legacy_handoff_validator.py` (untouched in Slice 1, preserving 100%
+in `scripts/legacy_handoff_validator.py` (untouched, preserving 100%
 byte-identical parity with `codex-brief-antigravity-review/scripts/validate_templates.py`
 and historical schema-4/5/6 audit compatibility), re-exported in full by
 `scripts/validate_core_gates.py`.
@@ -148,18 +160,20 @@ budgets directly on the validated skill root:
 
 - `root / "SKILL.md"` SHALL NOT exceed `120` lines or `6,500` UTF-8 bytes;
 - `root / "references"` SHALL contain at most **`8`** Markdown (`*.md`) files
-  (`7` v2 core references + `1` `shared-global-governance.md` `CCG v8` SSOT)
+  (`7` v2 core references + `1` `shared-global-governance.md` `CCG` SSOT)
   totaling at most **`1,000`** lines;
 - At the repository source root, `scripts/validate_core_gates.py` SHALL NOT
   exceed **`1,200`** lines.
 
-`scripts/validate_cross_cli_sync.py` SHALL support `managed_rules.version == 6`
-and `managed_rules.version == 7` (preserving backward-compatible synthetic
-v6/v7 tests) AND `managed_rules.version == 8` (four-target order, schema-v2
-scoped plans for `version in (6, 7, 8)`, `v7 → v8` managed-block upgrade,
-`v8 → v7` downgrade rejection, strict `V8_MANAGED_RULE_BODIES` /
-`V8_NATIVE_CONSUMPTION_BODIES` semantic checks binding `CCG-014` to
-`openspec-change-gate`, and fail-closed rejection on unsupported `version >= 9`).
+`scripts/validate_cross_cli_sync.py` SHALL support `managed_rules.version in (6, 7, 8, 9)`
+(preserving backward-compatible synthetic v6/v7/v8 tests alongside `CCG v9`
+compact resident semantic checks, `v8 → v9` upgrade, `v9 → v8` downgrade
+rejection, and **fail-closed rejection on unsupported `version >= 10`**).
+`TARGET_ORDER` retains four entries for historical validator compatibility,
+while `plan` SHALL honor `selection: "not-applicable"` declarations directly
+from `references/cross-cli-portable-manifest.json` (requiring `result == "not-applicable"`
+and `reason` containing `"excluded"`, per `scripts/validate_cross_cli_sync.py:586-591`)
+without forcing duplicate contradictory `--exclude-target` flags.
 
 Distribution metadata (`package.json`, `scripts/build_codex_plugin.py`,
 `scripts/build_skillsmp_adapter.py`, `scripts/validate_distribution.py`),
@@ -168,12 +182,6 @@ Distribution metadata (`package.json`, `scripts/build_codex_plugin.py`,
 `openspec-change-gate` and `https://github.com/codebyelvis/openspec-change-gate`
 with zero stale `skills/openspec-superpower-change/` residue.
 
-Coordinated `S18` Slice 1 runtime rollout SHALL:
-1. Run transactional 3-target sync (`codex`, `pi`, `grok-cli` with `--select-managed-rule`, all 25 portable `--select-file openspec-change-gate:<path>` entries, and `--exclude-target antigravity-cli` with explicit `--exclude-reason`/`--exclude-evidence`/`--exclude-resume`);
-2. Reversibly quarantine legacy `<target>/skills/openspec-superpower-change/` directories from `codex`, `pi`, and `grok-cli` into non-volatile `$BACKUP_DIR/quarantined-legacy-skill/<target>/` (`~/.codex/self-evolution-backups/s18-rename-openspec-change-gate-<ts>/`) so zero dual-skill collision survives;
-3. Atomically upgrade `~/.codex-account-a/AGENTS.md` from `CCG v7` to `CCG v8` (preserving `0o644` mode and zero outside-byte change), repoint `~/.claude/skills/openspec-change-gate` to `/Users/elvis/.codex/skills/openspec-change-gate` (removing the old dangling symlink), and update `/Users/elvis/.codex/scripts/sync_user_global.py` markers to `version=8` and `EXCLUDED_SKILLS` to `"openspec-change-gate"`;
-4. Verify `validate_cross_cli_sync.py verify-all`, `codex-account-a` v8 parity, exact `8` references + `5` templates + dual-parser `validate_core_gates.py` exit `0` and old-name residue scan on every synced `<target>/skills/openspec-change-gate` root, zero `<target>/skills/openspec-superpower-change` residue, zero dangling symlinks across non-AGY skill roots, and `sync_user_global.py --check` exit `0`.
-
 #### Scenario: Exceeding SKILL.md or references/*.md budget fails closed in source, plugin, and runtime roots
 
 - **WHEN** `SKILL.md` exceeds `120` lines or `6,500` bytes, `references/*.md` exceeds `8` files or `1,000` total lines (or contains any `LEGACY_V1_REFERENCES` file including `direct-change-rule.md`) in the repository root, `distribution/codex-plugin/skills/openspec-change-gate`, or a synced runtime root, or repo `scripts/validate_core_gates.py` exceeds `1,200` lines
@@ -181,18 +189,18 @@ Coordinated `S18` Slice 1 runtime rollout SHALL:
 
 #### Scenario: Synced runtime roots pass clean 9-file parity and core-gate checks after stale-file quarantine
 
-- **WHEN** `S18` syncs all 25 portable `openspec-change-gate` files to `codex`, `pi`, and `grok-cli` (`--exclude-target antigravity-cli` with explicit exclusion metadata) and quarantines legacy `openspec-superpower-change/` directories into `$BACKUP_DIR/quarantined-legacy-skill/<target>/`
+- **WHEN** `openspec-change-gate` portable files are synced to the active required runtimes (`codex`, `pi`) with `antigravity-cli` and `grok-cli` marked `not-applicable` in the manifest
 - **THEN** every synced runtime root under `openspec-change-gate/` SHALL have exact `8` `references/*.md` files and `5` `templates/*.md` files, zero `LEGACY_V1_INVENTORY` files, zero sibling `openspec-superpower-change/` collision, zero unallowlisted old-name residue, and dual-parser `validate_core_gates.py` exit `0`
 - **AND** `validate_distribution.py`, companion byte-identical core checks, host dangling-symlink audit, and `sync_user_global.py --check` SHALL all pass
 
 #### Scenario: Coordinated CCG v7 rollout passes 3-target sync, quarantine, and sync_user_global parity
 
-- **WHEN** `S14c` / `S18` preserves `CCG v7` backward-compatible validator parity alongside `CCG v8` upgrade support in `validate_cross_cli_sync.py`
-- **THEN** synthetic `v7` fixtures and `v7 → v8` upgrade / `v8 → v7` downgrade rejection checks SHALL continue to pass
+- **WHEN** `validate_cross_cli_sync.py` validates synthetic `v7`/`v8` fixtures alongside `CCG v9` upgrade support
+- **THEN** backward-compatible `v7`/`v8` fixtures, `v8 → v9` upgrade checks, and `v9 → v8` downgrade rejection checks SHALL pass
 - **AND** `codex-brief-antigravity-review` and `~/.claude/CLAUDE.md` zero-`CROSS_CLI_GOVERNANCE` isolation SHALL remain untouched
 
 #### Scenario: Coordinated CCG v8 rename rollout passes 3-target sync, legacy quarantine, residue, and symlink parity
 
-- **WHEN** `S18` upgrades `codex`, `pi`, `grok-cli`, `~/.codex-account-a/AGENTS.md`, `~/.claude/skills/openspec-change-gate`, and `/Users/elvis/.codex/scripts/sync_user_global.py` from `CCG v7` to `CCG v8` and quarantines legacy `openspec-superpower-change/` runtime directories
-- **THEN** all 3 synced runtime roots SHALL pass `validate_cross_cli_sync.py verify-all`, zero unallowlisted old-name residue, zero dangling symlinks across non-AGY roots, and `sync_user_global.py --check` exit `0`
+- **WHEN** `codex`, `pi`, `~/.codex-account-a/AGENTS.md`, `~/.codex-account-{b,sky,skyNew,wb}/AGENTS.md` symlinks, `~/.claude/skills/openspec-change-gate`, and `/Users/elvis/.codex/scripts/sync_user_global.py` align to `CCG v9`
+- **THEN** all active required synced runtime roots SHALL pass `validate_cross_cli_sync.py verify-all`, zero unallowlisted old-name residue, zero dangling symlinks across non-AGY roots, and `sync_user_global.py --check` exit `0`
 - **AND** `codex-brief-antigravity-review` and `~/.claude/CLAUDE.md` zero-`CROSS_CLI_GOVERNANCE` isolation SHALL remain untouched

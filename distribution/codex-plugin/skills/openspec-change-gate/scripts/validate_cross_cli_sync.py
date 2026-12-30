@@ -44,7 +44,7 @@ DENIED_SEGMENTS = {
 }
 DENIED_SUFFIXES = {".key", ".pem", ".p12", ".pfx"}
 REQUIRED_MANIFEST_KEYS = {"schema_version", "skills", "managed_rules", "targets"}
-MANAGED_RULE_INVARIANT_COUNT = {1: 8, 2: 13, 3: 14, 4: 15, 5: 15, 6: 16, 7: 16, 8: 16}
+MANAGED_RULE_INVARIANT_COUNT = {1: 8, 2: 13, 3: 14, 4: 15, 5: 15, 6: 16, 7: 16, 8: 16, 9: 16}
 PORTABLE_MANIFEST_PATH = "references/cross-cli-portable-manifest.json"
 SANDBOX_EXECUTABLE = Path("/usr/bin/sandbox-exec")
 RENAME_SWAP = 0x00000002
@@ -181,6 +181,62 @@ V8_NATIVE_CONSUMPTION_BODIES = {
         "Track 1 with zero ceremony and do not silently persist advisory files merely because "
         "native defaults request planning or saved reports; explicitly requested file "
         "persistence returns to Router classification before writing."
+    ),
+}
+
+V9_MANAGED_RULE_BODIES = {
+    "CCG-001": (
+        "For cross-CLI external Handoffs, canonical authority belongs only to the bound "
+        "Codex `control-plane` (`control-plane-high`) instance bound by identity and "
+        "contract. In single-session local runs, the active runtime enforces Track 1/2/3 "
+        "approval, verification, and independent read-only Review gates locally and never "
+        "self-authorizes cross-CLI transitions or bypasses protected boundaries; no product "
+        "or model name alone grants authority."
+    ),
+    "CCG-002": (
+        "Under schema 6, `Codex`, `Pi`, and `Antigravity CLI` (and historical audited "
+        "`Grok CLI` records) are eligible for explicitly assigned executor or "
+        "independent-reviewer roles. Their outputs remain bounded evidence under the "
+        "assigned contract and cannot self-authorize transitions or completion."
+    ),
+    "CCG-007": (
+        "A portable core-skill or shared-rule optimization is incomplete until every "
+        "declared required runtime (excluding audited `not-applicable` targets) passes "
+        "synchronization, validation, discovery, parity, and independent Final Review."
+    ),
+    "CCG-010": (
+        "New governed external Handoffs use schema 6 (field bindings and schema-4/5 drain "
+        "mechanics load on demand from `references/cross-cli-sync.md`). Historical complete "
+        "contracts remain immutable and never authorize schema-6 transitions."
+    ),
+    "CCG-016": (
+        "Every Review resolves a non-blank purpose, concrete reviewer product, role, "
+        "capability profile, instance independence, and result authority (single-session "
+        "local reviews route to `agy-readonly-review`); missing purpose, unresolved "
+        "destination, substitution, self-review, or missing independence is fail-closed."
+    ),
+}
+
+V9_NATIVE_CONSUMPTION_BODIES = {
+    "CCG-004": (
+        "Governed work follows Three-Track Routing in `SKILL.md`. Track 2 covers localized "
+        "internal restoration, low-impact non-protected config, typo/comment/formatting, "
+        "non-contractual docs, and existing-behavior tests outside "
+        "`references/openspec-decision-rule.md` via direct root-cause fix, regression "
+        "tests, and `/autoloop` or focused read-only review. Track 3 covers "
+        "`references/openspec-decision-rule.md` via Four-Hard-Anchor Proposal Review -> "
+        "explicit approval -> Implement -> Verify -> independent read-only Review. Track 2 "
+        "never waives behavioral evidence or applies to cross-CLI execution or protected "
+        "effects."
+    ),
+    "CCG-014": (
+        "Governed state-changing, Git-mutating, or whole-task-completion work enters "
+        "`openspec-change-gate` via explicit triggers and 1-line Three-Track Gate 0 "
+        "classification (`Track 1` / `Track 2` / `Track 3`); generic wording grants no "
+        "authority and inability to classify is `BLOCKED`. Ordinary questions and "
+        "standalone read-only review stay in Track 1 with zero ceremony and never silently "
+        "persist advisory files on native defaults; requested persistence returns to "
+        "Router classification first."
     ),
 }
 
@@ -505,8 +561,21 @@ def validate_managed_rule_parity(
     return True
 
 
+V9_REQUIRED_RESIDENT_TOKENS = {
+    "CCG-003": ("self-review never counts",),
+    "CCG-005": ("fresh evidence", "Review PASS"),
+    "CCG-006": ("explicit user authorization",),
+    "CCG-008": ("credentials", "outside managed blocks"),
+    "CCG-009": ("authority ceilings", "BLOCKED"),
+    "CCG-011": ("never substitutes", "Confirmation Lease"),
+    "CCG-012": ("Learning Candidate Pipeline", "never auto-modify"),
+    "CCG-013": ("complete diff", "adversarial"),
+    "CCG-015": ("Project Learning Closeout", "durable non-sensitive"),
+}
+
+
 def validate_managed_rule_semantics(canonical_body: str, *, version: int) -> bool:
-    """Bind semantic bodies for managed-rule versions 6/7 (legacy) and version 8 (v2.0)."""
+    """Bind semantic bodies for managed-rule versions 6/7/8 (legacy) and version 9 (streamlined resident)."""
     if version < 6:
         return True
     if version == 6:
@@ -521,6 +590,10 @@ def validate_managed_rule_semantics(canonical_body: str, *, version: int) -> boo
         managed_bodies = V8_MANAGED_RULE_BODIES
         consumption_bodies = V8_NATIVE_CONSUMPTION_BODIES
         tag = "v8"
+    elif version == 9:
+        managed_bodies = V9_MANAGED_RULE_BODIES
+        consumption_bodies = V9_NATIVE_CONSUMPTION_BODIES
+        tag = "v9"
     else:
         raise ValueError(f"unsupported managed-rule semantics version: {version}")
     # Share the existing Markdown visibility parser with core gates; a comment
@@ -546,6 +619,17 @@ def validate_managed_rule_semantics(canonical_body: str, *, version: int) -> boo
                  if f"CCG-{number}" == invariant_id]
         if owned != [expected]:
             raise ValueError(f"managed-rule {tag} consumption drift: {invariant_id}")
+    if version == 9:
+        for num in range(1, 17):
+            cid = f"CCG-{num:03d}"
+            owned = [" ".join(body.split()) for number, body in paragraphs if f"CCG-{number}" == cid]
+            if len(owned) != 1 or not owned[0].strip():
+                raise ValueError(f"managed-rule v9 missing or duplicate invariant: {cid}")
+        for cid, req_tokens in V9_REQUIRED_RESIDENT_TOKENS.items():
+            owned = [" ".join(body.split()) for number, body in paragraphs if f"CCG-{number}" == cid]
+            for tok in req_tokens:
+                if tok not in owned[0]:
+                    raise ValueError(f"managed-rule v9 resident redline drift: {cid} missing {tok!r}")
     return True
 
 
@@ -584,6 +668,8 @@ def _validate_target_states(
             if result not in allowed_results:
                 raise ValueError(f"required target is not complete: {target_id}")
         elif selection == "not-applicable":
+            if target_id == "codex":
+                raise ValueError("codex cannot be not-applicable")
             if result != "not-applicable":
                 raise ValueError("failed required target cannot be mislabeled not-applicable")
             reason = target["reason"].lower()
@@ -591,7 +677,9 @@ def _validate_target_states(
                 raise ValueError("not-applicable reason is not an allowed condition")
         else:
             raise ValueError("target selection must be required or not-applicable")
-    if has_required and seen != expected_target_ids:
+    if not has_required:
+        raise ValueError("at least one runtime target must be required")
+    if seen != expected_target_ids:
         raise ValueError("all declared required runtime targets must be present")
     if exact_target_order is not None:
         if [target["id"] for target in targets] != list(exact_target_order):
@@ -6164,8 +6252,8 @@ def _safe_scoped_path(relative_path) -> str:
 
 
 def _parse_scoped_selection(manifest: dict, raw_selectors, managed_rule) -> tuple[set[tuple[str, str]], list[dict]]:
-    if manifest["managed_rules"]["version"] not in (6, 7, 8):
-        raise ValueError("scoped selection requires managed-rule version 6, 7, or 8")
+    if manifest["managed_rules"]["version"] not in (6, 7, 8, 9):
+        raise ValueError("scoped selection requires managed-rule version 6, 7, 8, or 9")
     if type(managed_rule) is not bool:
         raise ValueError("managed-rule selector must be boolean")
     if not isinstance(raw_selectors, list):
@@ -6226,17 +6314,23 @@ def generate_plan(args) -> dict:
     for alias, root in sources.items():
         if not root.is_dir() or root.is_symlink():
             raise ValueError(f"invalid {alias} source root: {root}")
+    manifest_not_applicable: set[str] = set()
+    for item in manifest["targets"]:
+        if item.get("selection") == "not-applicable":
+            if item["id"] == "codex":
+                raise ValueError("codex cannot be declared not-applicable in manifest")
+            manifest_not_applicable.add(item["id"])
     raw_excluded = getattr(args, "exclude_target", None) or []
-    excluded_set: set[str] = set()
+    cli_excluded_set: set[str] = set()
     for tid in raw_excluded:
         if tid not in TARGET_IDS or tid == "codex":
             raise ValueError(f"invalid or forbidden excluded target: {tid}")
-        excluded_set.add(tid)
-    excluded_list = [tid for tid in TARGET_ORDER if tid in excluded_set]
+        cli_excluded_set.add(tid)
+    cli_excluded_list = [tid for tid in TARGET_ORDER if tid in cli_excluded_set]
     exclude_reason = (getattr(args, "exclude_reason", "") or "").strip()
     exclude_evidence = (getattr(args, "exclude_evidence", "") or "").strip()
     exclude_resume = (getattr(args, "exclude_resume", "") or "").strip()
-    if excluded_list:
+    if cli_excluded_list:
         if not scoped:
             raise ValueError(
                 "--exclude-target requires scoped plan mode (--select-file or --select-managed-rule)"
@@ -6245,9 +6339,11 @@ def generate_plan(args) -> dict:
             raise ValueError(
                 "--exclude-target requires non-blank --exclude-reason, --exclude-evidence, and --exclude-resume"
             )
+    excluded_set = manifest_not_applicable | cli_excluded_set
+    excluded_list = [tid for tid in TARGET_ORDER if tid in excluded_set]
     target_paths = _target_arguments(args, excluded_targets=excluded_set)
     target_states = {item["id"]: dict(item) for item in manifest["targets"]}
-    for tid in excluded_list:
+    for tid in cli_excluded_list:
         target_states[tid] = {
             "id": tid,
             "selection": "not-applicable",
@@ -6419,6 +6515,10 @@ def _validate_v1_plan(plan: dict) -> dict:
         exact_target_order=TARGET_ORDER,
     )
     for target_id, target in plan["targets"].items():
+        if manifest_targets[target_id]["selection"] == "not-applicable":
+            if target != manifest_targets[target_id]:
+                raise ValueError(f"sync plan not-applicable target is stale or tampered: {target_id}")
+            continue
         if not isinstance(target, dict) or set(target) != state_fields | {
             "skills_root", "rule_file", "rule_pre_state", "files"
         }:
@@ -6487,8 +6587,8 @@ def _validate_scoped_plan(plan: dict) -> dict:
         raise ValueError("sync plan manifest SHA-256 drift")
     manifest = _load_json(manifest_path)
     validate_manifest(manifest)
-    if manifest["managed_rules"]["version"] not in (6, 7, 8):
-        raise ValueError("scoped sync plan requires managed-rule version 6, 7, or 8")
+    if manifest["managed_rules"]["version"] not in (6, 7, 8, 9):
+        raise ValueError("scoped sync plan requires managed-rule version 6, 7, 8, or 9")
     if set(plan["sources"]) != {"openspec", "brief"} or set(plan["targets"]) != TARGET_IDS:
         raise ValueError("scoped sync plan sources or targets are invalid")
     source_roots = {alias: Path(root) for alias, root in plan["sources"].items()}
@@ -6566,6 +6666,11 @@ def _validate_scoped_plan(plan: dict) -> dict:
         raise ValueError("scoped selection has no mutation operation")
 
     manifest_targets = {item["id"]: item for item in manifest["targets"]}
+    manifest_not_applicable = {
+        tid for tid, item in manifest_targets.items() if item.get("selection") == "not-applicable"
+    }
+    if not manifest_not_applicable.issubset(expected_excluded_set):
+        raise ValueError("scoped plan cannot reactivate manifest not-applicable targets")
     state_fields = set(next(iter(manifest_targets.values())))
     _validate_target_states(
         [{key: plan["targets"][tid][key] for key in state_fields} for tid in TARGET_ORDER],
