@@ -1579,5 +1579,788 @@ print(json.dumps({{"event": "result", "result": {{"status": "SUCCESS", "conversa
             self.assertNotIn("antigravity", " ".join(cli_argv8).lower())
 
 
+class StartupTransientSelfHealAndProxyEnvTests(unittest.TestCase):
+    def _run_gov(self, batch: dict, work_cwd: Path, run_id: str, extra_env: dict | None = None):
+        batch_file = Path(batch["evidence_dir"]).parent / f"{batch['batch_id']}.json"
+        batch_file.parent.mkdir(parents=True, exist_ok=True)
+        batch_file.write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
+        folder = Path(batch["evidence_dir"]).parent / f"folders/{run_id}-1"
+        folder.mkdir(parents=True, exist_ok=True)
+        env = {
+            **os.environ,
+            "AGENT_AUTOLOOP_RUN": run_id,
+            "AUTOLOOP_DISABLE_LOCAL_HOST_DISCOVERY": "1",
+            "AUTOLOOP_DISABLE_SYSTEM_PROXY_DISCOVERY": "1",
+            **(extra_env or {}),
+        }
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "gov_runner.py"),
+                "--batch", str(batch_file),
+                "--folder", str(folder),
+                "--session", f"sess-{run_id}",
+                "--resume", "",
+                "--cwd", str(work_cwd),
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        ev_dir = Path(batch["evidence_dir"]) / f"run-{run_id}"
+        return proc, ev_dir
+
+    def _start_probe_server(self, status_code: int = 401, location: str = ""):
+        import http.server
+        import threading
+
+        hits: list[str] = []
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(status_code)
+                if location:
+                    self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, format, *args):
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+        url = f"http://{host}:{port}/oauth2/v2/userinfo"
+        return server, thread, url, hits
+
+    def test_startup_transient_classifier_narrow_allow_and_deterministic_reject(self):
+        positives = [
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text='error: Eligibility check failed: Get "https://www.googleapis.com/oauth2/v2/userinfo": EOF',
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text='error: Eligibility check failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": EOF',
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text='Eligibility check failed: Get "https://www.googleapis.com/oauth2/v2/userinfo": net/http: TLS handshake timeout',
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text='Get "https://www.googleapis.com/oauth2/v2/userinfo": read tcp 127.0.0.1:12345->127.0.0.1:7897: connection reset by peer',
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=0,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess="",
+                stderr_text="",
+                resp_err='Eligibility check failed: Get "https://www.googleapis.com/oauth2/v2/userinfo": EOF',
+                loc_lines=[
+                    json.dumps(
+                        {
+                            "event": "result",
+                            "result": {
+                                "conversation_id": "",
+                                "status": "ERROR",
+                                "num_turns": 0,
+                                "error": 'Eligibility check failed: Get "https://www.googleapis.com/oauth2/v2/userinfo": EOF',
+                            },
+                        }
+                    )
+                ],
+            ),
+        ]
+        for idx, kw in enumerate(positives):
+            with self.subTest(positive=idx):
+                self.assertTrue(gov._is_startup_transient_network_error(**kw))
+
+        negatives = [
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="model_unavailable",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text="HTTP 429 RESOURCE_EXHAUSTED quota 0%",
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text="Eligibility check failed: quota exceeded (0% remaining): EOF",
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="permission_denied",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text='Eligibility check failed: oauth2/v2/userinfo 401 Unauthorized: EOF',
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text="Eligibility check failed: invalid_grant: EOF",
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=2,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text="unknown flag: --bad",
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=124,
+                ok_resp=False,
+                err_cls="timeout",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text='Eligibility check failed: oauth2/v2/userinfo: EOF',
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=True,
+                parsed_sess=None,
+                stderr_text='Eligibility check failed: oauth2/v2/userinfo: EOF',
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=0,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess="",
+                stderr_text="",
+                resp_err='Eligibility check failed: oauth2/v2/userinfo: EOF',
+                loc_lines=[
+                    json.dumps(
+                        {
+                            "event": "result",
+                            "result": {
+                                "conversation_id": "",
+                                "status": "ERROR",
+                                "num_turns": 1,
+                                "error": "Eligibility check failed: oauth2/v2/userinfo: EOF",
+                            },
+                        }
+                    )
+                ],
+            ),
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text="AUTOLOOP_VERDICT: FAIL\nEligibility check failed: oauth2/v2/userinfo: EOF",
+                resp_err="",
+                loc_lines=[],
+            ),
+            dict(
+                r_code=1,
+                ok_resp=False,
+                err_cls="cli_error",
+                r_started=False,
+                parsed_sess=None,
+                stderr_text="unexpected EOF reading stdin",
+                resp_err="",
+                loc_lines=[],
+            ),
+        ]
+        for idx, kw in enumerate(negatives):
+            with self.subTest(negative=idx):
+                self.assertFalse(gov._is_startup_transient_network_error(**kw))
+
+    def test_startup_probe_accepts_401_and_200_and_caps_timeout_at_5s(self):
+        self.assertEqual(gov.STARTUP_PROBE_URL, "https://www.googleapis.com/oauth2/v2/userinfo")
+        self.assertEqual(gov.STARTUP_PROBE_TIMEOUT_SEC, 5.0)
+        self.assertEqual(gov.STARTUP_RETRY_BACKOFFS_SEC, (2.0, 5.0, 10.0))
+
+        orig_timeout_env = os.environ.get("AUTOLOOP_STARTUP_PROBE_TIMEOUT_SEC")
+        try:
+            os.environ["AUTOLOOP_STARTUP_PROBE_TIMEOUT_SEC"] = "30"
+            self.assertEqual(gov._resolve_startup_probe_timeout(), 5.0)
+            os.environ["AUTOLOOP_STARTUP_PROBE_TIMEOUT_SEC"] = "1.5"
+            self.assertEqual(gov._resolve_startup_probe_timeout(), 1.5)
+        finally:
+            if orig_timeout_env is None:
+                os.environ.pop("AUTOLOOP_STARTUP_PROBE_TIMEOUT_SEC", None)
+            else:
+                os.environ["AUTOLOOP_STARTUP_PROBE_TIMEOUT_SEC"] = orig_timeout_env
+
+        for status, expected_ok, expected_tag, loc in (
+            (401, True, "http_401", ""),
+            (200, True, "http_200", ""),
+            (502, False, "http_502", ""),
+            (302, False, "http_302", "http://127.0.0.1:9/captive"),
+        ):
+            server, thread, url, hits = self._start_probe_server(status, location=loc)
+            try:
+                ok, tag = gov._probe_oauth_userinfo_connectivity(
+                    {"NO_PROXY": "127.0.0.1", "HTTP_PROXY": "http://127.0.0.1:1"},
+                    url=url,
+                    timeout_sec=30.0,
+                )
+                self.assertEqual((ok, tag), (expected_ok, expected_tag))
+                self.assertEqual(len(hits), 1)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+
+        # Probe must use ONLY child_env (never fall back to global os.environ / macOS system proxy)
+        # and never echo raw credentialed proxy strings or schemes in probe_status.
+        server, thread, url, hits = self._start_probe_server(401)
+        orig_proxy_env = {
+            k: os.environ.get(k)
+            for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
+        }
+        try:
+            os.environ["HTTP_PROXY"] = "http://127.0.0.1:1"
+            os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
+            os.environ.pop("NO_PROXY", None)
+            os.environ.pop("no_proxy", None)
+
+            ok_direct, tag_direct = gov._probe_oauth_userinfo_connectivity({}, url=url)
+            self.assertEqual((ok_direct, tag_direct), (True, "http_401"))
+            self.assertEqual(len(hits), 1)
+
+            ok_dead, _ = gov._probe_oauth_userinfo_connectivity({"HTTP_PROXY": "http://127.0.0.1:1"}, url=url)
+            self.assertFalse(ok_dead)
+
+            ok_cred, tag_cred = gov._probe_oauth_userinfo_connectivity(
+                {"HTTP_PROXY": "myuser:secret@127.0.0.1:7897"}, url=url
+            )
+            self.assertEqual((ok_cred, tag_cred), (False, "probe_error:invalid_or_credentialed_proxy"))
+            self.assertNotIn("myuser", tag_cred)
+            self.assertNotIn("secret", tag_cred)
+
+            ok_socks, tag_socks = gov._probe_oauth_userinfo_connectivity(
+                {"HTTP_PROXY": "socks5://127.0.0.1:1080"}, url=url
+            )
+            self.assertEqual((ok_socks, tag_socks), (False, "probe_error:unsupported_proxy_scheme"))
+            self.assertNotIn("socks5", tag_socks)
+
+            # http.client.HTTPException (e.g. BadStatusLine on dropped proxy stream) must be caught cleanly
+            import http.client
+            import urllib.request
+            from unittest import mock
+
+            with mock.patch.object(
+                urllib.request.OpenerDirector, "open", side_effect=http.client.BadStatusLine("dropped")
+            ):
+                ok_bsl, tag_bsl = gov._probe_oauth_userinfo_connectivity({}, url=url)
+            self.assertFalse(ok_bsl)
+            self.assertTrue(tag_bsl.startswith("probe_error:BadStatusLine:"), tag_bsl)
+        finally:
+            for k, v in orig_proxy_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_pre_mr_dual_startup_userinfo_eof_recovers_to_pass_without_abort(self):
+        server, thread, probe_url, probe_hits = self._start_probe_server(401)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                repo = root / "repo"
+                _init_temp_git_repo(repo)
+                req = root / "req.md"
+                req.write_text("# Req\n- update run()\n", encoding="utf-8")
+                count_file = root / "rev_b_count.txt"
+                count_file.write_text("0", encoding="utf-8")
+
+                mock_rev_a = _write_exec(
+                    root / "agy-rev-a",
+                    f"""#!{sys.executable}
+import json, sys
+argv = sys.argv[1:]
+prompt = argv[argv.index("-p") + 1] if "-p" in argv else ""
+if "role=arbiter" in prompt:
+    payload = {{
+        "role": "arbiter",
+        "reviewed_files": ["src/app.py"],
+        "hunt_summary": "hunt: n/a",
+        "verification_summary": "ok",
+        "findings": [],
+        "reviewer_a_dispositions": [],
+        "reviewer_b_dispositions": [],
+    }}
+    print(json.dumps({{"event": "init", "conversation_id": "arb-ok"}}), flush=True)
+    print(json.dumps({{"event": "result", "result": {{"status": "SUCCESS", "conversation_id": "arb-ok", "response": "```json\\n" + json.dumps(payload) + "\\n```"}}}}))
+    sys.exit(0)
+payload = {{
+    "role": "reviewer_a",
+    "reviewed_files": ["src/app.py"],
+    "fact_sources_checked": ["src/app.py"],
+    "behavior_groups": [{{"name": "g1", "changed_files": ["src/app.py"], "invariants": ["ok"], "safety": ["ok"], "liveness": ["ok"], "post_fix_counterfactuals": ["ok"]}}],
+    "axes": {{"spec": ["ok"], "standards": ["ok"], "systemic": ["ok"]}},
+    "candidates": [],
+}}
+print(json.dumps({{"event": "init", "conversation_id": "rev-a-ok"}}), flush=True)
+print(json.dumps({{"event": "result", "result": {{"status": "SUCCESS", "conversation_id": "rev-a-ok", "response": "```json\\n" + json.dumps(payload) + "\\n```"}}}}))
+""",
+                )
+                mock_rev_b = _write_exec(
+                    root / "agy-rev-b",
+                    f"""#!{sys.executable}
+from pathlib import Path
+import json, sys
+cf = Path({str(count_file)!r})
+n = int(cf.read_text(encoding="utf-8")) + 1
+cf.write_text(str(n), encoding="utf-8")
+if n == 1:
+    sys.stderr.write('error: Eligibility check failed: Get "https://www.googleapis.com/oauth2/v2/userinfo": EOF\\n')
+    sys.exit(1)
+payload = {{
+    "role": "reviewer_b",
+    "reviewed_files": ["src/app.py"],
+    "fact_sources_checked": ["src/app.py"],
+    "behavior_groups": [{{"name": "g1", "changed_files": ["src/app.py"], "invariants": ["ok"], "safety": ["ok"], "liveness": ["ok"], "post_fix_counterfactuals": ["ok"]}}],
+    "axes": {{"spec": ["ok"], "standards": ["ok"], "systemic": ["ok"]}},
+    "candidates": [],
+}}
+print(json.dumps({{"event": "init", "conversation_id": "rev-b-ok"}}), flush=True)
+print(json.dumps({{"event": "result", "result": {{"status": "SUCCESS", "conversation_id": "rev-b-ok", "response": "```json\\n" + json.dumps(payload) + "\\n```"}}}}))
+""",
+                )
+                batch = {
+                    "batch_id": "b-startup-eof-recover",
+                    "mode": "pi-accept",
+                    "reviewer_driver": "agy",
+                    "review_profile": "pre-mr",
+                    "pre_mr_mode": "dual",
+                    "base_ref": "main",
+                    "pre_mr_engine": str(REPO_ROOT / "scripts" / "pre_mr_review.py"),
+                    "req_path": str(req),
+                    "accept_text": "run() returns 2",
+                    "verify_cwd": str(repo),
+                    "verify_command": "python3 -c 'print(\"Ran 1 test\\nOK\")'",
+                    "capture_git_diff": True,
+                    "ledger_dir": str(root / "ledger"),
+                    "evidence_dir": str(root / "evidence"),
+                    "stop_cmd": ["true"],
+                    "pi_cmd": [str(mock_rev_a), "--model", "gemini-4-neon-xhigh", "--output-format", "stream-json"],
+                    "pre_mr_reviewer_a_pi_cmd": [str(mock_rev_a), "--model", "gemini-4-neon-high", "--output-format", "stream-json"],
+                    "pre_mr_reviewer_b_pi_cmd": [str(mock_rev_b), "--model", "gemini-4-neon-high", "--output-format", "stream-json"],
+                    "pre_mr_arbiter_pi_cmd": [str(mock_rev_a), "--model", "gemini-4-neon-xhigh", "--output-format", "stream-json"],
+                    "fallback_pi_cmd": [str(mock_rev_a), "--model", "gemini-4-neon-xhigh", "--output-format", "stream-json"],
+                    "pi_prompt": "check {READ_TOOL}",
+                }
+                proc, ev_dir = self._run_gov(
+                    batch,
+                    repo,
+                    "301",
+                    extra_env={
+                        "AUTOLOOP_DUAL_COLD_START_STAGGER_SEC": "0",
+                        "AUTOLOOP_STARTUP_RETRY_BACKOFFS": "0.01,0.01,0.01",
+                        "AUTOLOOP_STARTUP_PROBE_URL": probe_url,
+                    },
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertFalse((ev_dir / "report-abort.md").exists(), "Recovered startup EOF must NOT write report-abort.md")
+                receipt = json.loads((ev_dir / "receipt.json").read_text(encoding="utf-8"))
+                self.assertEqual(receipt["verdict"], "PASS")
+                self.assertEqual(int(count_file.read_text(encoding="utf-8")), 2)
+                self.assertEqual(len(probe_hits), 1)
+                rb_rm = receipt["pre_mr_execution"]["role_models"]["reviewer_b"]
+                self.assertFalse(rb_rm["fallback_used"])
+                self.assertEqual([a["error_class"] for a in rb_rm["attempts"]], ["startup_transient_network", "ok"])
+                self.assertTrue(rb_rm["attempts"][1]["probe_ok"])
+                self.assertEqual(rb_rm["attempts"][1]["probe_status"], "http_401")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_startup_userinfo_eof_exhausted_writes_report_abort(self):
+        server, thread, probe_url, probe_hits = self._start_probe_server(401)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                repo = root / "repo"
+                _init_temp_git_repo(repo)
+                count_file = root / "eof_count.txt"
+                count_file.write_text("0", encoding="utf-8")
+
+                mock_always_eof = _write_exec(
+                    root / "agy-always-eof",
+                    f"""#!{sys.executable}
+from pathlib import Path
+import sys
+cf = Path({str(count_file)!r})
+n = int(cf.read_text(encoding="utf-8")) + 1
+cf.write_text(str(n), encoding="utf-8")
+sys.stderr.write('error: Eligibility check failed: Get "https://www.googleapis.com/oauth2/v2/userinfo": EOF\\n')
+sys.exit(1)
+""",
+                )
+                batch = {
+                    "batch_id": "b-startup-eof-exhaust",
+                    "mode": "pi-accept",
+                    "reviewer_driver": "agy",
+                    "review_profile": "fast",
+                    "verify_cwd": str(repo),
+                    "verify_command": "python3 -c 'print(\"Ran 1 test\\nOK\")'",
+                    "capture_git_diff": True,
+                    "ledger_dir": str(root / "ledger"),
+                    "evidence_dir": str(root / "evidence"),
+                    "stop_cmd": ["true"],
+                    "pi_cmd": [str(mock_always_eof), "--model", "gemini-4-neon-high", "--output-format", "stream-json"],
+                    "pi_prompt": "check {READ_TOOL}",
+                }
+                proc, ev_dir = self._run_gov(
+                    batch,
+                    repo,
+                    "302",
+                    extra_env={
+                        "AUTOLOOP_STARTUP_RETRY_BACKOFFS": "0.01,0.01,0.01",
+                        "AUTOLOOP_STARTUP_PROBE_URL": probe_url,
+                    },
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(int(count_file.read_text(encoding="utf-8")), 4)
+                self.assertEqual(len(probe_hits), 3)
+                self.assertTrue((ev_dir / "report-abort.md").is_file())
+                self.assertIn("startup transient network retries exhausted", (ev_dir / "report-abort.md").read_text(encoding="utf-8"))
+                self.assertFalse((ev_dir / "receipt.json").exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_deterministic_quota_and_arg_errors_never_trigger_startup_retry(self):
+        server, thread, probe_url, probe_hits = self._start_probe_server(401)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                repo = root / "repo"
+                _init_temp_git_repo(repo)
+
+                for run_id, label, err_msg, exit_code in (
+                    ("303", "quota", "Eligibility check failed: quota exhausted (0% remaining)\n", 1),
+                    ("304", "arg", "unknown flag: --bad\n", 2),
+                ):
+                    count_file = root / f"{label}_count.txt"
+                    count_file.write_text("0", encoding="utf-8")
+                    mock_fail = _write_exec(
+                        root / f"agy-{label}-fail",
+                        f"""#!{sys.executable}
+from pathlib import Path
+import sys
+cf = Path({str(count_file)!r})
+n = int(cf.read_text(encoding="utf-8")) + 1
+cf.write_text(str(n), encoding="utf-8")
+sys.stderr.write({err_msg!r})
+sys.exit({exit_code})
+""",
+                    )
+                    batch = {
+                        "batch_id": f"b-det-{label}",
+                        "mode": "pi-accept",
+                        "reviewer_driver": "agy",
+                        "review_profile": "fast",
+                        "model_explicit": True,
+                        "verify_cwd": str(repo),
+                        "verify_command": "python3 -c 'print(\"Ran 1 test\\nOK\")'",
+                        "capture_git_diff": True,
+                        "ledger_dir": str(root / f"ledger-{label}"),
+                        "evidence_dir": str(root / f"ev-{label}"),
+                        "stop_cmd": ["true"],
+                        "pi_cmd": [str(mock_fail), "--model", "gemini-4-neon-high", "--output-format", "stream-json"],
+                        "pi_prompt": "check {READ_TOOL}",
+                    }
+                    proc, ev_dir = self._run_gov(
+                        batch,
+                        repo,
+                        run_id,
+                        extra_env={
+                            "AUTOLOOP_STARTUP_RETRY_BACKOFFS": "0.01,0.01,0.01",
+                            "AUTOLOOP_STARTUP_PROBE_URL": probe_url,
+                        },
+                    )
+                    self.assertEqual(proc.returncode, exit_code, f"{label}: {proc.stdout} {proc.stderr}")
+                    self.assertEqual(int(count_file.read_text(encoding="utf-8")), 1, f"{label} must NOT retry")
+                    self.assertEqual(len(probe_hits), 0, f"{label} must NOT probe")
+                    self.assertFalse((ev_dir / "receipt.json").exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_proxy_env_alignment_no_proxy_merge_and_credential_filtering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            _init_temp_git_repo(repo)
+            subprocess.run(
+                ["git", "-C", str(repo), "remote", "add", "origin", "https://git.corp.example:8443/team/demo.git"],
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(repo), "remote", "add", "gh", "git@github.com:org/demo.git"],
+                check=True,
+            )
+
+            base = {
+                "PATH": os.environ.get("PATH", ""),
+                "AUTOLOOP_DISABLE_LOCAL_HOST_DISCOVERY": "1",
+                "AUTOLOOP_DISABLE_SYSTEM_PROXY_DISCOVERY": "1",
+            }
+            aligned = gov._build_headless_cli_env(
+                base,
+                batch={
+                    "proxy_env": {"HTTPS_PROXY": "http://127.0.0.1:7897"},
+                    "no_proxy_hosts": [".intranet.test"],
+                },
+                work_cwd=repo,
+            )
+            self.assertEqual(aligned["HTTPS_PROXY"], "http://127.0.0.1:7897")
+            self.assertEqual(aligned["https_proxy"], "http://127.0.0.1:7897")
+            self.assertEqual(aligned["NO_PROXY"], aligned["no_proxy"])
+            np_items = [x.strip() for x in aligned["NO_PROXY"].split(",") if x.strip()]
+            for required in (
+                "localhost",
+                "127.0.0.1",
+                "10.0.0.0/8",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                ".intranet.test",
+                "git.corp.example",
+            ):
+                self.assertIn(required, np_items, np_items)
+            self.assertNotIn("github.com", np_items)
+
+            # Without proxy anywhere, must NOT invent proxy env vars
+            clean_env = gov._build_headless_cli_env(base, batch={}, work_cwd=repo)
+            for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+                self.assertNotIn(k, clean_env)
+
+            # Credential-bearing proxy URLs (including schemeless and triple-slash variants) must be rejected everywhere
+            bad_proxies = (
+                "http://user:secret@127.0.0.1:7897",
+                "user:secret@127.0.0.1:7897",
+                "token@127.0.0.1:7897",
+                "http:///user:secret@127.0.0.1:7897",
+                "http://127.0.0.1:7897?token=abc",
+            )
+            for bad in bad_proxies:
+                with self.subTest(bad_proxy=bad):
+                    self.assertTrue(gov._has_url_credentials(bad))
+                    self.assertNotIn("HTTP_PROXY", ctl._capture_safe_proxy_env({"HTTP_PROXY": bad}))
+                    rej_env = gov._build_headless_cli_env(base, batch={"proxy_env": {"HTTP_PROXY": bad}}, work_cwd=repo)
+                    self.assertNotIn("HTTP_PROXY", rej_env)
+                    self.assertNotIn("http_proxy", rej_env)
+
+            # Credential-free schemeless proxy normalizes symmetrically across ctl, gov env, and probe
+            captured = ctl._capture_safe_proxy_env(
+                {
+                    "HTTP_PROXY": "127.0.0.1:7897",
+                    "HTTPS_PROXY": "http://127.0.0.1:7897",
+                    "NO_PROXY": "localhost,127.0.0.1",
+                }
+            )
+            self.assertEqual(captured.get("HTTP_PROXY"), "http://127.0.0.1:7897")
+            self.assertEqual(captured.get("HTTPS_PROXY"), "http://127.0.0.1:7897")
+            self.assertEqual(captured.get("NO_PROXY"), "localhost,127.0.0.1")
+            norm_env = gov._build_headless_cli_env(base, batch={"proxy_env": {"HTTP_PROXY": "127.0.0.1:7897"}}, work_cwd=repo)
+            self.assertEqual(norm_env["HTTP_PROXY"], "http://127.0.0.1:7897")
+            self.assertEqual(norm_env["http_proxy"], "http://127.0.0.1:7897")
+            self.assertEqual(
+                gov._build_probe_proxies("http://example.com/health", {"HTTP_PROXY": "127.0.0.1:7897"}),
+                {"http": "http://127.0.0.1:7897", "https": "http://127.0.0.1:7897"},
+            )
+
+            # Existing host env proxy aligns both cases BEFORE merging opposite-case batch proxy_env
+            pref_env = gov._build_headless_cli_env(
+                {**base, "HTTPS_PROXY": "http://127.0.0.1:8888"},
+                batch={"proxy_env": {"https_proxy": "http://127.0.0.1:7897"}},
+                work_cwd=repo,
+            )
+            self.assertEqual(pref_env["HTTPS_PROXY"], "http://127.0.0.1:8888")
+            self.assertEqual(pref_env["https_proxy"], "http://127.0.0.1:8888")
+
+            # Isolated HOME / GLAB_CONFIG_DIR discovery respects base_env toggle (not global os.environ)
+            # and tracks first-level host indentation (ignoring 4-space empty child attributes like ca_file:).
+            fake_home = Path(tmp) / "fake_home"
+            fake_no_proxy = fake_home / ".gemini" / "harness" / "config" / "no_proxy.json"
+            fake_no_proxy.parent.mkdir(parents=True, exist_ok=True)
+            fake_no_proxy.write_text(json.dumps({"no_proxy": [".isolated.local"]}), encoding="utf-8")
+            fake_glab_dir = Path(tmp) / "fake_glab"
+            fake_glab_dir.mkdir(parents=True, exist_ok=True)
+            (fake_glab_dir / "config.yml").write_text(
+                "hosts:\n  gitlab.com:\n    token: ignored\n  git.isolated.internal:\n    ca_file:\n    token: ignored\n",
+                encoding="utf-8",
+            )
+            orig_disable = os.environ.pop("AUTOLOOP_DISABLE_LOCAL_HOST_DISCOVERY", None)
+            try:
+                iso_disabled = gov._build_headless_cli_env(
+                    {
+                        "PATH": os.environ.get("PATH", ""),
+                        "HOME": str(fake_home),
+                        "GLAB_CONFIG_DIR": str(fake_glab_dir),
+                        "HTTPS_PROXY": "http://127.0.0.1:7897",
+                        "AUTOLOOP_DISABLE_LOCAL_HOST_DISCOVERY": "1",
+                        "AUTOLOOP_DISABLE_SYSTEM_PROXY_DISCOVERY": "1",
+                    },
+                    work_cwd=repo,
+                )
+                disabled_items = [x.strip() for x in iso_disabled["NO_PROXY"].split(",") if x.strip()]
+                self.assertNotIn(".isolated.local", disabled_items)
+                self.assertNotIn("git.isolated.internal", disabled_items)
+
+                iso_enabled = gov._build_headless_cli_env(
+                    {
+                        "PATH": os.environ.get("PATH", ""),
+                        "HOME": str(fake_home),
+                        "GLAB_CONFIG_DIR": str(fake_glab_dir),
+                        "HTTPS_PROXY": "http://127.0.0.1:7897",
+                        "AUTOLOOP_DISABLE_SYSTEM_PROXY_DISCOVERY": "1",
+                    },
+                    work_cwd=repo,
+                )
+                enabled_items = [x.strip() for x in iso_enabled["NO_PROXY"].split(",") if x.strip()]
+                self.assertIn(".isolated.local", enabled_items)
+                self.assertIn("git.isolated.internal", enabled_items)
+                self.assertNotIn("ca_file", enabled_items)
+                self.assertNotIn("gitlab.com", enabled_items)
+            finally:
+                if orig_disable is not None:
+                    os.environ["AUTOLOOP_DISABLE_LOCAL_HOST_DISCOVERY"] = orig_disable
+
+            # Host NO_PROXY + batch['proxy_env'] NO_PROXY/no_proxy union merge (never silently dropped)
+            union_env = gov._build_headless_cli_env(
+                {**base, "NO_PROXY": "localhost"},
+                batch={
+                    "proxy_env": {
+                        "HTTPS_PROXY": "http://127.0.0.1:7897",
+                        "NO_PROXY": ".batch-a.internal,LOCALHOST",
+                        "no_proxy": ".batch-b.internal",
+                    }
+                },
+                work_cwd=repo,
+            )
+            self.assertEqual(union_env["NO_PROXY"], union_env["no_proxy"])
+            union_items = [x.strip() for x in union_env["NO_PROXY"].split(",") if x.strip()]
+            self.assertEqual(sum(1 for x in union_items if x.lower() == "localhost"), 1)
+            for required in (".batch-a.internal", ".batch-b.internal", "10.0.0.0/8"):
+                self.assertIn(required, union_items, union_items)
+
+            # batch['proxy_env'] containing only NO_PROXY must NOT invent proxy env vars
+            only_np = gov._build_headless_cli_env(
+                base,
+                batch={"proxy_env": {"NO_PROXY": ".only-bypass.internal"}},
+                work_cwd=repo,
+            )
+            for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+                self.assertNotIn(k, only_np)
+
+            # OS proxy discovery bypasses os.environ NO_PROXY/AUTOLOOP_NO_PROXY short-circuit,
+            # never leaks os.environ HTTP_PROXY into isolated base_env, rejects credentialed OS proxy,
+            # and merges OS 'no' bypass entries.
+            import urllib.request
+            from unittest import mock
+
+            sys_getter_name = (
+                "getproxies_macosx_sysconf"
+                if hasattr(urllib.request, "getproxies_macosx_sysconf")
+                else "getproxies_registry"
+            )
+            orig_sys_env = {k: os.environ.get(k) for k in ("NO_PROXY", "AUTOLOOP_NO_PROXY", "HTTP_PROXY")}
+            try:
+                os.environ["NO_PROXY"] = "localhost"
+                os.environ["AUTOLOOP_NO_PROXY"] = ".global.local"
+                os.environ["HTTP_PROXY"] = "http://127.0.0.1:9999"
+                with mock.patch.object(
+                    urllib.request,
+                    sys_getter_name,
+                    return_value={
+                        "https": "http://127.0.0.1:7897",
+                        "http": "user:secret@127.0.0.1:7897",
+                        "no": ".sys-bypass.local",
+                    },
+                ):
+                    sys_env = gov._build_headless_cli_env(
+                        {
+                            "PATH": os.environ.get("PATH", ""),
+                            "AUTOLOOP_DISABLE_LOCAL_HOST_DISCOVERY": "1",
+                        },
+                        batch={},
+                        work_cwd=repo,
+                    )
+                    self.assertEqual(sys_env["HTTPS_PROXY"], "http://127.0.0.1:7897")
+                    self.assertEqual(sys_env["https_proxy"], "http://127.0.0.1:7897")
+                    self.assertNotIn("HTTP_PROXY", sys_env)
+                    self.assertNotIn("http_proxy", sys_env)
+                    sys_np_items = [x.strip() for x in sys_env["NO_PROXY"].split(",") if x.strip()]
+                    self.assertIn(".sys-bypass.local", sys_np_items)
+                    self.assertEqual(sys_env["NO_PROXY"], sys_env["no_proxy"])
+
+                    sys_disabled = gov._build_headless_cli_env(base, batch={}, work_cwd=repo)
+                    self.assertNotIn("HTTPS_PROXY", sys_disabled)
+                    self.assertNotIn("https_proxy", sys_disabled)
+            finally:
+                for k, v in orig_sys_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+
 if __name__ == "__main__":
     unittest.main()

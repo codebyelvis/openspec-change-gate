@@ -5,7 +5,7 @@ Author: elvis
 """
 from __future__ import annotations
 
-import argparse, fcntl, hashlib, json, os, re, shutil, socket, subprocess, sys, time, uuid
+import argparse, fcntl, hashlib, json, os, re, shutil, socket, subprocess, sys, time, urllib.parse, uuid
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -38,6 +38,57 @@ DEFAULT_MODELS = {
     "pre_mr": "antigravity/claude-opus-5-5:high",
     "fallback": "antigravity/gemini-4-neon:xhigh",
 }
+SAFE_PROXY_ENV_KEYS: tuple[str, ...] = (
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+)
+
+
+_PROXY_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*$")
+
+
+def _normalize_safe_proxy_url(raw_url: str) -> str | None:
+    s = (raw_url or "").strip()
+    if not s or "@" in s or any(ch.isspace() or ord(ch) < 32 for ch in s):
+        return None
+    candidate = s if "://" in s else f"http://{s}"
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+        _ = parsed.port
+    except ValueError:
+        return None
+    if not _PROXY_SCHEME_RE.fullmatch(parsed.scheme or ""):
+        return None
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return None
+    if not parsed.netloc or not parsed.hostname:
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    return candidate
+
+
+def _capture_safe_proxy_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    src = os.environ if env is None else env
+    captured: dict[str, str] = {}
+    for key in SAFE_PROXY_ENV_KEYS:
+        val = (src.get(key) or "").strip()
+        if not val:
+            continue
+        if key.lower() != "no_proxy":
+            norm = _normalize_safe_proxy_url(val)
+            if norm is None:
+                continue
+            captured[key] = norm
+        else:
+            captured[key] = val
+    return captured
 
 
 def _resolve_models_config_path() -> Path:
@@ -2283,6 +2334,9 @@ def cmd_run(args) -> int:
         "track3_accept_text": str(track3_contract.get("accept") or "") if track3_contract else "",
         "track3_user_constraints": str(track3_contract.get("user_constraints") or "") if track3_contract else "",
     }
+    captured_proxy_env = _capture_safe_proxy_env()
+    if captured_proxy_env:
+        batch_payload["proxy_env"] = captured_proxy_env
     (BATCHES_DIR / f"{batch_id}.json").write_text(json.dumps(batch_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     emit = subprocess.run(

@@ -14,7 +14,9 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import http.client
 import importlib.util
+import ipaddress
 import json
 import os
 import re
@@ -23,6 +25,9 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 ABORT_RESUME = "执行中止：会话续接被拦截，已生成中止报告，禁止重跑"
@@ -156,6 +161,67 @@ CONTEXT_OVERFLOW_ERR_RE = re.compile(
 NON_FALLBACK_ERROR_CLASSES = frozenset(
     {"guard_denied", "permission_denied", "context_overflow", "parse_error", "incomplete_evidence"}
 )
+STARTUP_PROBE_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
+STARTUP_PROBE_TIMEOUT_SEC = 5.0
+STARTUP_RETRY_BACKOFFS_SEC: tuple[float, ...] = (2.0, 5.0, 10.0)
+STARTUP_RETRY_MAX_COUNT = len(STARTUP_RETRY_BACKOFFS_SEC)
+
+# Narrow startup/auth stage anchor (covers Eligibility check failed / userinfo / loadCodeAssist)
+STARTUP_AUTH_STAGE_RE = re.compile(
+    r"(?:Eligibility\s+check\s+failed"
+    r"|oauth2/v2/userinfo"
+    r"|googleapis\.com/(?:oauth2/|v1internal:loadCodeAssist))",
+    re.IGNORECASE,
+)
+# Pure network/TLS handshake transient signatures (excludes generic timeout)
+STARTUP_TRANSIENT_NET_ERR_RE = re.compile(
+    r"(?:(?:\b(?:unexpected\s+)?EOF\b|:\s*EOF\b)"
+    r"|TLS\s+handshake\s+timeout"
+    r"|connection\s+reset\s+by\s+peer"
+    r"|remote\s+error:\s*tls:"
+    r"|use\s+of\s+closed\s+network\s+connection"
+    r"|proxyconnect\s+tcp:[^\r\n]*(?:EOF|reset|timeout)"
+    r"|i/o\s+timeout)",
+    re.IGNORECASE,
+)
+# Deterministic failure denylist (never retry)
+STARTUP_RETRY_FORBIDDEN_RE = re.compile(
+    r"(?:\bquota\b|RESOURCE_EXHAUSTED|\b429\b|(?<!\d)0%(?!\d)|rate[\s_-]*limit|\bbilling\b"
+    r"|invalid_grant|invalid_token|authentication\s+required|\bunauthorized\b|\bforbidden\b"
+    r"|\bhttp(?:/[0-9.]+)?\s+(?:401|403)\b|\bstatus(?:\s+code)?[:=\s]+(?:401|403)\b"
+    r"|unknown\s+flag|invalid\s+argument|unrecognized\s+(?:flag|argument|option)|missing\s+required"
+    r"|BLOCKED\s*\(|AUTOLOOP_VERDICT:)",
+    re.IGNORECASE,
+)
+
+PROXY_ENV_KEYS: tuple[str, ...] = (
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+)
+PROXY_ENV_PAIRS: tuple[tuple[str, str], ...] = (
+    ("HTTP_PROXY", "http_proxy"),
+    ("HTTPS_PROXY", "https_proxy"),
+    ("ALL_PROXY", "all_proxy"),
+)
+DEFAULT_NO_PROXY_ENTRIES: tuple[str, ...] = (
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    ".local",
+    ".internal",
+)
+PUBLIC_GIT_HOSTS = frozenset({"github.com", "gitlab.com", "bitbucket.org", "gitee.com", "codeberg.org"})
+GLAB_HOST_KEY_RE = re.compile(r"^( +)([A-Za-z0-9._-]+):\s*$")
+SCP_REMOTE_HOST_RE = re.compile(r"^(?:[^@/\s]+@)?([A-Za-z0-9._-]+):")
 DEFAULT_PI_TIMEOUT_SEC = 900
 DEFAULT_MAX_PI_PROMPT_BYTES = 1_500_000
 _RISK_CLASSIFIER_MOD = None
@@ -630,6 +696,470 @@ def _classify_invocation_error(
     if MODEL_FALLBACK_ERR_RE.search(combined):
         return "model_unavailable"
     return "cli_error"
+
+
+_PROXY_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*$")
+
+
+def _normalize_safe_proxy_url(raw_url: str) -> str | None:
+    s = (raw_url or "").strip()
+    if not s or "@" in s or any(ch.isspace() or ord(ch) < 32 for ch in s):
+        return None
+    candidate = s if "://" in s else f"http://{s}"
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+        _ = parsed.port
+    except ValueError:
+        return None
+    if not _PROXY_SCHEME_RE.fullmatch(parsed.scheme or ""):
+        return None
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return None
+    if not parsed.netloc or not parsed.hostname:
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    return candidate
+
+
+def _has_url_credentials(raw_url: str) -> bool:
+    return _normalize_safe_proxy_url(raw_url) is None
+
+
+def _discover_local_system_proxies() -> dict[str, str]:
+    getter = (
+        getattr(urllib.request, "getproxies_macosx_sysconf", None)
+        or getattr(urllib.request, "getproxies_registry", None)
+    )
+    if getter is None:
+        return {}
+    try:
+        raw = getter()
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    found: dict[str, str] = {}
+    for k, v in raw.items():
+        kl = str(k).strip().lower()
+        if not isinstance(v, str):
+            continue
+        if kl == "no":
+            vs = v.strip()
+            if vs:
+                found["no"] = vs
+            continue
+        if kl not in ("http", "https", "all"):
+            continue
+        norm = _normalize_safe_proxy_url(v)
+        if norm is None:
+            continue
+        found[kl] = norm
+    return found
+
+
+def _parse_no_proxy_tokens(raw: object) -> list[str]:
+    if raw is None:
+        return []
+    items: list[str] = []
+    if isinstance(raw, str):
+        for tok in re.split(r"[,;\s]+", raw):
+            t = tok.strip()
+            if t:
+                items.append(t)
+    elif isinstance(raw, (list, tuple)):
+        for entry in raw:
+            if isinstance(entry, str):
+                items.extend(_parse_no_proxy_tokens(entry))
+    return items
+
+
+def _load_local_no_proxy_hosts(env: dict[str, str] | None = None) -> list[str]:
+    src = os.environ if env is None else env
+    if (src.get("AUTOLOOP_DISABLE_LOCAL_HOST_DISCOVERY") or "").strip() == "1":
+        return []
+    hosts: list[str] = []
+    raw_home = (src.get("HOME") or "").strip()
+    home = Path(raw_home).expanduser() if raw_home else Path.home()
+
+    no_proxy_json = home / ".gemini" / "harness" / "config" / "no_proxy.json"
+    if no_proxy_json.is_file():
+        try:
+            data = json.loads(no_proxy_json.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                hosts.extend(_parse_no_proxy_tokens(data))
+            elif isinstance(data, dict):
+                hosts.extend(_parse_no_proxy_tokens(data.get("no_proxy")))
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+
+    local_paths_json = home / ".agent-autoloop" / "local-paths.json"
+    if local_paths_json.is_file():
+        try:
+            data = json.loads(local_paths_json.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                hosts.extend(_parse_no_proxy_tokens(data.get("no_proxy")))
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+
+    glab_candidates: list[Path] = []
+    glab_env_dir = (src.get("GLAB_CONFIG_DIR") or "").strip()
+    if glab_env_dir:
+        glab_candidates.append(Path(glab_env_dir).expanduser() / "config.yml")
+    glab_candidates.append(home / ".config" / "glab-cli" / "config.yml")
+    glab_candidates.append(home / "Library" / "Application Support" / "glab-cli" / "config.yml")
+    for cfg_path in glab_candidates:
+        if not cfg_path.is_file():
+            continue
+        try:
+            in_hosts = False
+            host_indent: int | None = None
+            for line in cfg_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if re.match(r"^hosts:\s*$", line):
+                    in_hosts = True
+                    host_indent = None
+                    continue
+                if in_hosts:
+                    stripped = line.strip()
+                    if not stripped or stripped.startswith("#"):
+                        continue
+                    if not line.startswith(" "):
+                        break
+                    m = GLAB_HOST_KEY_RE.match(line)
+                    if m:
+                        indent_len = len(m.group(1))
+                        if host_indent is None:
+                            host_indent = indent_len
+                        if indent_len == host_indent:
+                            h = m.group(2).strip().lower()
+                            if h and h not in PUBLIC_GIT_HOSTS:
+                                hosts.append(h)
+        except OSError:
+            pass
+    return hosts
+
+
+def _discover_repo_intranet_hosts(work_cwd: str | Path | None) -> list[str]:
+    if not work_cwd:
+        return []
+    cwd_path = Path(work_cwd)
+    if not cwd_path.is_dir():
+        return []
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(cwd_path), "remote", "-v"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if proc.returncode != 0 or not proc.stdout:
+        return []
+    hosts: list[str] = []
+    seen: set[str] = set()
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        remote_url = parts[1].strip()
+        if not remote_url:
+            continue
+        host = ""
+        if "://" in remote_url:
+            try:
+                host = (urllib.parse.urlsplit(remote_url).hostname or "").strip().lower()
+            except ValueError:
+                host = ""
+        else:
+            m = SCP_REMOTE_HOST_RE.match(remote_url)
+            if m:
+                host = m.group(1).strip().lower()
+        if host and host not in PUBLIC_GIT_HOSTS and host not in seen:
+            seen.add(host)
+            hosts.append(host)
+    return hosts
+
+
+def _build_headless_cli_env(
+    base_env: dict[str, str] | None = None,
+    *,
+    extra_env: dict[str, str] | None = None,
+    batch: dict | None = None,
+    work_cwd: str | Path | None = None,
+) -> dict[str, str]:
+    env = dict(os.environ if base_env is None else base_env)
+    if extra_env:
+        env.update(extra_env)
+
+    def _align_proxy_pairs() -> None:
+        for upper_k, lower_k in PROXY_ENV_PAIRS:
+            u_val = (env.get(upper_k) or "").strip()
+            l_val = (env.get(lower_k) or "").strip()
+            if u_val and not l_val:
+                env[lower_k] = u_val
+            elif l_val and not u_val:
+                env[upper_k] = l_val
+
+    _align_proxy_pairs()
+
+    batch_proxy = batch.get("proxy_env") if isinstance(batch, dict) else None
+    if isinstance(batch_proxy, dict):
+        for upper_k, lower_k in PROXY_ENV_PAIRS:
+            for key in (upper_k, lower_k):
+                if (env.get(key) or "").strip():
+                    continue
+                val = batch_proxy.get(key)
+                if not isinstance(val, str):
+                    continue
+                vs = val.strip()
+                if not vs:
+                    continue
+                norm = _normalize_safe_proxy_url(vs)
+                if norm is None:
+                    continue
+                env[key] = norm
+
+    _align_proxy_pairs()
+
+    sys_no_proxy = ""
+    has_proxy = any((env.get(k) or "").strip() for pair in PROXY_ENV_PAIRS for k in pair)
+    if not has_proxy and (env.get("AUTOLOOP_DISABLE_SYSTEM_PROXY_DISCOVERY") or "").strip() != "1":
+        sys_proxies = _discover_local_system_proxies()
+        for upper_k, lower_k in PROXY_ENV_PAIRS:
+            scheme_key = lower_k.split("_", 1)[0]
+            s_val = (sys_proxies.get(scheme_key) or "").strip()
+            if s_val:
+                env[upper_k] = s_val
+                env[lower_k] = s_val
+        has_proxy = any((env.get(k) or "").strip() for pair in PROXY_ENV_PAIRS for k in pair)
+        if has_proxy:
+            sys_no_proxy = (sys_proxies.get("no") or "").strip()
+
+    if has_proxy:
+        candidates: list[str] = []
+        candidates.extend(_parse_no_proxy_tokens(env.get("NO_PROXY")))
+        candidates.extend(_parse_no_proxy_tokens(env.get("no_proxy")))
+        if isinstance(batch_proxy, dict):
+            candidates.extend(_parse_no_proxy_tokens(batch_proxy.get("NO_PROXY")))
+            candidates.extend(_parse_no_proxy_tokens(batch_proxy.get("no_proxy")))
+        candidates.extend(_parse_no_proxy_tokens(env.get("AUTOLOOP_NO_PROXY")))
+        candidates.extend(_parse_no_proxy_tokens((batch or {}).get("no_proxy_hosts")))
+        candidates.extend(_parse_no_proxy_tokens(sys_no_proxy))
+        candidates.extend(DEFAULT_NO_PROXY_ENTRIES)
+        candidates.extend(_load_local_no_proxy_hosts(env))
+        candidates.extend(_discover_repo_intranet_hosts(work_cwd))
+        merged: list[str] = []
+        seen_low: set[str] = set()
+        for item in candidates:
+            il = item.lower()
+            if il and il not in seen_low:
+                seen_low.add(il)
+                merged.append(item)
+        joined = ",".join(merged)
+        env["NO_PROXY"] = joined
+        env["no_proxy"] = joined
+
+    return env
+
+
+def _has_nonzero_turns_in_lines(loc_lines: list[str]) -> bool:
+    for ln in loc_lines:
+        ev_obj = _safe_parse_json_line(ln)
+        if not ev_obj:
+            continue
+        ev_name = ev_obj.get("event")
+        if ev_name == "step_update":
+            return True
+        if ev_name == "result":
+            res_obj = ev_obj.get("result")
+            if isinstance(res_obj, dict):
+                turns = res_obj.get("num_turns")
+                if not isinstance(turns, bool) and turns is not None:
+                    try:
+                        if int(turns) > 0:
+                            return True
+                    except (TypeError, ValueError):
+                        pass
+        if ev_obj.get("type") == "message_end":
+            msg = ev_obj.get("message")
+            if isinstance(msg, dict) and msg.get("stopReason") == "stop":
+                return True
+    return False
+
+
+def _is_startup_transient_network_error(
+    *,
+    r_code: int,
+    ok_resp: bool,
+    err_cls: str,
+    r_started: bool,
+    parsed_sess: str | None,
+    stderr_text: str,
+    resp_err: str,
+    loc_lines: list[str] | None = None,
+) -> bool:
+    if r_code == 0 and ok_resp:
+        return False
+    if err_cls in ("guard_denied", "permission_denied", "context_overflow", "timeout", "model_unavailable", "parse_error"):
+        return False
+    if r_started or (parsed_sess or "").strip():
+        return False
+    if loc_lines and _has_nonzero_turns_in_lines(loc_lines):
+        return False
+    combined = "\n".join(x for x in (stderr_text, resp_err) if x)
+    if not combined:
+        return False
+    if STARTUP_RETRY_FORBIDDEN_RE.search(combined):
+        return False
+    return bool(STARTUP_AUTH_STAGE_RE.search(combined) and STARTUP_TRANSIENT_NET_ERR_RE.search(combined))
+
+
+def _resolve_startup_retry_backoffs() -> tuple[float, ...]:
+    raw = (os.environ.get("AUTOLOOP_STARTUP_RETRY_BACKOFFS") or "").strip()
+    if not raw:
+        return STARTUP_RETRY_BACKOFFS_SEC
+    parsed: list[float] = []
+    for part in raw.split(","):
+        p = part.strip()
+        if not p:
+            continue
+        try:
+            val = float(p)
+        except ValueError:
+            return STARTUP_RETRY_BACKOFFS_SEC
+        if val < 0:
+            return STARTUP_RETRY_BACKOFFS_SEC
+        parsed.append(val)
+    if not parsed:
+        return STARTUP_RETRY_BACKOFFS_SEC
+    return tuple(parsed[:STARTUP_RETRY_MAX_COUNT])
+
+
+def _resolve_startup_probe_url() -> str:
+    raw = (os.environ.get("AUTOLOOP_STARTUP_PROBE_URL") or "").strip()
+    if raw and (raw.startswith("https://") or raw.startswith("http://")):
+        return raw
+    return STARTUP_PROBE_URL
+
+
+def _resolve_startup_probe_timeout() -> float:
+    raw = (os.environ.get("AUTOLOOP_STARTUP_PROBE_TIMEOUT_SEC") or "").strip()
+    if not raw:
+        return STARTUP_PROBE_TIMEOUT_SEC
+    try:
+        val = float(raw)
+    except ValueError:
+        return STARTUP_PROBE_TIMEOUT_SEC
+    if val <= 0:
+        return STARTUP_PROBE_TIMEOUT_SEC
+    return min(STARTUP_PROBE_TIMEOUT_SEC, max(0.1, val))
+
+
+def _host_matches_no_proxy(host: str, no_proxy_tokens: list[str]) -> bool:
+    hl = (host or "").strip().lower().strip("[]")
+    if not hl:
+        return False
+    host_ip = None
+    try:
+        host_ip = ipaddress.ip_address(hl)
+    except ValueError:
+        host_ip = None
+    for tok in no_proxy_tokens:
+        tl = tok.strip().lower()
+        if not tl:
+            continue
+        if tl == "*":
+            return True
+        if "/" in tl and host_ip is not None:
+            try:
+                if host_ip in ipaddress.ip_network(tl, strict=False):
+                    return True
+            except ValueError:
+                pass
+            continue
+        # Strip optional :port for non-IPv6 entries
+        if ":" in tl and not tl.startswith("[") and tl.count(":") == 1:
+            tl = tl.rsplit(":", 1)[0]
+        tl = tl.strip("[]")
+        if tl.startswith("."):
+            if hl == tl[1:] or hl.endswith(tl):
+                return True
+        elif hl == tl or hl.endswith("." + tl):
+            return True
+    return False
+
+
+def _build_probe_proxies(probe_url: str, env: dict[str, str]) -> dict[str, str]:
+    parsed = urllib.parse.urlsplit(probe_url)
+    scheme = (parsed.scheme or "").lower()
+    host = parsed.hostname or ""
+    if scheme not in ("http", "https"):
+        raise ValueError("unsupported_probe_url_scheme")
+    no_proxy_tokens = _parse_no_proxy_tokens(env.get("NO_PROXY")) + _parse_no_proxy_tokens(env.get("no_proxy"))
+    if no_proxy_tokens and _host_matches_no_proxy(host, no_proxy_tokens):
+        return {}
+    raw_proxy = (
+        (env.get("HTTPS_PROXY") or env.get("https_proxy") or "")
+        if scheme == "https"
+        else (env.get("HTTP_PROXY") or env.get("http_proxy") or "")
+    ).strip()
+    if not raw_proxy:
+        raw_proxy = (env.get("ALL_PROXY") or env.get("all_proxy") or "").strip()
+    if not raw_proxy:
+        return {}
+    norm_proxy = _normalize_safe_proxy_url(raw_proxy)
+    if norm_proxy is None:
+        raise ValueError("invalid_or_credentialed_proxy")
+    proxy_scheme = (urllib.parse.urlsplit(norm_proxy).scheme or "").lower()
+    if proxy_scheme not in ("http", "https"):
+        raise ValueError("unsupported_proxy_scheme")
+    return {"http": norm_proxy, "https": norm_proxy}
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _probe_oauth_userinfo_connectivity(
+    child_env: dict[str, str] | None = None,
+    *,
+    url: str | None = None,
+    timeout_sec: float | None = None,
+) -> tuple[bool, str]:
+    target_url = url or _resolve_startup_probe_url()
+    eff_timeout = (
+        min(STARTUP_PROBE_TIMEOUT_SEC, max(0.1, float(timeout_sec)))
+        if timeout_sec is not None
+        else _resolve_startup_probe_timeout()
+    )
+    eff_env = os.environ if child_env is None else child_env
+    try:
+        proxies = _build_probe_proxies(target_url, eff_env)
+    except ValueError as exc:
+        return False, f"probe_error:{exc}"
+    handlers: list[urllib.request.BaseHandler] = [_NoRedirectHandler(), urllib.request.ProxyHandler(proxies)]
+    opener = urllib.request.build_opener(*handlers)
+    req = urllib.request.Request(
+        target_url,
+        method="GET",
+        headers={"User-Agent": "autoloop-startup-probe/1.0"},
+    )
+    try:
+        with opener.open(req, timeout=eff_timeout) as resp:
+            status = int(getattr(resp, "status", 0) or resp.getcode() or 0)
+            return (status in (200, 401)), f"http_{status}"
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        try:
+            exc.close()
+        except Exception:
+            pass
+        return (code in (200, 401)), f"http_{code}"
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as exc:
+        safe_msg = _redact_sensitive_text(str(exc), limit=120)
+        return False, f"probe_error:{type(exc).__name__}:{safe_msg}"
 
 
 def _upgrade_cmd_model_to_high(pi_cmd: list[str], escalated_cmd: list[str] | None = None) -> list[str]:
@@ -2103,9 +2633,12 @@ def launch(batch, a, run, attempt, resume, ev):
         argv_file.write_text(json.dumps(run_cmd, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         loc_session, loc_started, loc_lines = None, False, []
         in_main_thread = threading.current_thread() is threading.main_thread()
-        child_env = os.environ.copy()
-        if extra_env:
-            child_env.update(extra_env)
+        child_env = _build_headless_cli_env(
+            os.environ,
+            extra_env=extra_env,
+            batch=batch,
+            work_cwd=work_cwd,
+        )
         timed_out_flag = threading.Event()
         stdin_fh = open(stdin_file, "rb") if stdin_file is not None else None
         try:
@@ -2283,6 +2816,9 @@ def launch(batch, a, run, attempt, resume, ev):
         """Shared per-command execution & 1-hop fallback primitive used by BOTH fast/single and pre-mr dual."""
         pi_timeout_sec = int(os.environ.get("AUTOLOOP_PI_TIMEOUT_SEC") or DEFAULT_PI_TIMEOUT_SEC)
         attempts_log: list[dict] = []
+        next_attempt_num = 1
+        startup_retries_exhausted = False
+        startup_retry_count = 0
 
         def _run_one(base_c: list[str], p_text: str, r_id: str | None, r_drv: str | None, attempt_num: int, fb_flag: bool):
             spec = _extract_cmd_spec(base_c, default_driver=default_driver)
@@ -2371,10 +2907,96 @@ def launch(batch, a, run, attempt, resume, ev):
             attempts_log.append(att_entry)
             return r_code, parsed_sess, r_started, r_lines, r_err, ok_resp, resp_text, resp_err, err_cls, built_cmd, spec, reset_rsn, False
 
+        def _run_one_with_startup_retry(
+            base_c: list[str],
+            p_text: str,
+            r_id: str | None,
+            r_drv: str | None,
+            fb_flag: bool,
+        ):
+            nonlocal next_attempt_num, startup_retries_exhausted, startup_retry_count
+            att_num = next_attempt_num
+            next_attempt_num += 1
+            result = _run_one(base_c, p_text, r_id, r_drv, att_num, fb_flag)
+            (
+                r_code, parsed_sess, r_started, r_lines, r_err, ok_resp, resp_text, resp_err,
+                err_cls, used_cmd, used_spec, used_reset_reason, preflight_blk,
+            ) = result
+            if preflight_blk or not _is_startup_transient_network_error(
+                r_code=r_code,
+                ok_resp=ok_resp,
+                err_cls=err_cls,
+                r_started=r_started,
+                parsed_sess=parsed_sess,
+                stderr_text=r_err,
+                resp_err=resp_err,
+                loc_lines=r_lines,
+            ):
+                return result
+
+            err_cls = "startup_transient_network"
+            if attempts_log:
+                attempts_log[-1]["error_class"] = "startup_transient_network"
+                attempts_log[-1]["startup_retry"] = 0
+            probe_env = _build_headless_cli_env(
+                os.environ,
+                extra_env=None,
+                batch=batch,
+                work_cwd=work_cwd,
+            )
+            backoffs = _resolve_startup_retry_backoffs()
+            for retry_idx, backoff_sec in enumerate(backoffs, start=1):
+                backup_stderr = stderr_file.with_name(f"{stderr_file.stem}.startup_retry_{retry_idx}.stderr")
+                backup_stderr.parent.mkdir(parents=True, exist_ok=True)
+                if r_err:
+                    backup_stderr.write_text(r_err, encoding="utf-8")
+                elif resp_err:
+                    backup_stderr.write_text(resp_err + "\n", encoding="utf-8")
+
+                probe_ok, probe_status = _probe_oauth_userinfo_connectivity(probe_env)
+                if backoff_sec > 0:
+                    time.sleep(backoff_sec)
+
+                retry_att_num = next_attempt_num
+                next_attempt_num += 1
+                startup_retry_count += 1
+                result = _run_one(base_c, p_text, r_id, r_drv, retry_att_num, fb_flag)
+                (
+                    r_code, parsed_sess, r_started, r_lines, r_err, ok_resp, resp_text, resp_err,
+                    err_cls, used_cmd, used_spec, used_reset_reason, preflight_blk,
+                ) = result
+                if attempts_log:
+                    attempts_log[-1]["startup_retry"] = retry_idx
+                    attempts_log[-1]["probe_ok"] = probe_ok
+                    attempts_log[-1]["probe_status"] = probe_status
+                    attempts_log[-1]["backoff_sec"] = backoff_sec
+                if preflight_blk or not _is_startup_transient_network_error(
+                    r_code=r_code,
+                    ok_resp=ok_resp,
+                    err_cls=err_cls,
+                    r_started=r_started,
+                    parsed_sess=parsed_sess,
+                    stderr_text=r_err,
+                    resp_err=resp_err,
+                    loc_lines=r_lines,
+                ):
+                    break
+                err_cls = "startup_transient_network"
+                if attempts_log:
+                    attempts_log[-1]["error_class"] = "startup_transient_network"
+            else:
+                if err_cls == "startup_transient_network":
+                    startup_retries_exhausted = True
+
+            return (
+                r_code, parsed_sess, r_started, r_lines, r_err, ok_resp, resp_text, resp_err,
+                err_cls, used_cmd, used_spec, used_reset_reason, preflight_blk,
+            )
+
         (
             r_code, parsed_sess, r_started, r_lines, r_err, ok_resp, resp_text, resp_err,
             err_cls, used_cmd, used_spec, used_reset_reason, final_preflight_blocked,
-        ) = _run_one(primary_base_cmd, role_prompt, role_resume, role_resume_driver, 1, False)
+        ) = _run_one_with_startup_retry(primary_base_cmd, role_prompt, role_resume, role_resume_driver, False)
         any_started = bool(r_started)
         used_base = list(primary_base_cmd)
         used_fb = False
@@ -2411,7 +3033,7 @@ def launch(batch, a, run, attempt, resume, ev):
                 (
                     r_code, parsed_sess, r_started, r_lines, r_err, ok_resp, resp_text, resp_err,
                     err_cls, used_cmd, used_spec, sub_reset, final_preflight_blocked,
-                ) = _run_one(chosen_fb_base, fb_prompt_eff, fb_resume, fb_resume_drv, 2, True)
+                ) = _run_one_with_startup_retry(chosen_fb_base, fb_prompt_eff, fb_resume, fb_resume_drv, True)
                 r_started = any_started or bool(r_started)
                 if fb_reset and attempts_log:
                     attempts_log[-1].setdefault("session_reset_reason", fb_reset)
@@ -2438,6 +3060,8 @@ def launch(batch, a, run, attempt, resume, ev):
             "final_preflight_blocked": final_preflight_blocked,
             "attempts": attempts_log,
             "session_reset_reason": used_reset_reason,
+            "startup_retries_exhausted": bool(startup_retries_exhausted),
+            "startup_retry_count": int(startup_retry_count),
         }
 
     pre_mr_execution: dict | None = None
@@ -2521,6 +3145,7 @@ def launch(batch, a, run, attempt, resume, ev):
         role_session_driver: dict[str, str] = {}
         role_session_to_driver: dict[str, str] = {}
         role_models: dict[str, dict[str, object]] = {}
+        startup_exhausted_roles: list[str] = []
 
         prev_dual_sigterm = signal.getsignal(signal.SIGTERM)
 
@@ -2610,6 +3235,8 @@ def launch(batch, a, run, attempt, resume, ev):
                 if is_arbiter and not preflight_blocked:
                     final_driver = used_spec["driver"]
                     session_driver = used_spec["driver"]
+                if res.get("startup_retries_exhausted") and role not in startup_exhausted_roles:
+                    startup_exhausted_roles.append(role)
             if r_code != 0:
                 return r_code, parsed_sess, "", r_err
             if not ok_resp:
@@ -2683,9 +3310,17 @@ def launch(batch, a, run, attempt, resume, ev):
         if unresolved_high_severity_count > 0:
             auto_repair_allowed = False
         if code != 0:
-            if started and not batch.get("allow_rerun", False):
+            if (started or startup_exhausted_roles) and not batch.get("allow_rerun", False):
+                exhaust_note = (
+                    f"\n- startup transient network retries exhausted for roles={startup_exhausted_roles}"
+                    if startup_exhausted_roles
+                    else ""
+                )
                 with open(ev / "report-abort.md", "a", encoding="utf-8") as f:
-                    f.write(f"# 执行中止报告\n\n- pre-mr dual cli exit {code}: `{err.strip()[:500]}`\n- 治理结论: BLOCKED（禁止重跑）\n\n")
+                    f.write(
+                        f"# 执行中止报告\n\n- pre-mr dual cli exit {code}: `{err.strip()[:500]}`"
+                        f"{exhaust_note}\n- 治理结论: BLOCKED（禁止重跑）\n\n"
+                    )
                 meta(session=session or a.session, started=True, finished=True)
                 print("执行中止：Pre-MR 双路审查 CLI 异常退出，已生成中止报告，禁止重跑", flush=True)
                 return 0
@@ -2760,10 +3395,12 @@ def launch(batch, a, run, attempt, resume, ev):
             pre_mr_execution["executed_drivers"] = sorted(executed_drivers_set)
             pre_mr_execution["mixed_driver_execution"] = len(executed_drivers_set) > 1
         (raw / "cli.exit").write_text(f"{code}\n")
+        startup_exhausted = bool(res.get("startup_retries_exhausted"))
         if code != 0:
-            if started and not batch.get("allow_rerun", False):
+            if (started or startup_exhausted) and not batch.get("allow_rerun", False):
+                exhaust_note = "\n- startup transient network retries exhausted" if startup_exhausted else ""
                 with open(ev / "report-abort.md", "a") as f:
-                    f.write(f"# 执行中止报告\n\n- cli exit {code}: `{err.strip()[:500]}`\n- 治理结论: BLOCKED（禁止重跑）\n\n")
+                    f.write(f"# 执行中止报告\n\n- cli exit {code}: `{err.strip()[:500]}`{exhaust_note}\n- 治理结论: BLOCKED（禁止重跑）\n\n")
                 meta(session=session or a.session, started=True, finished=True)
                 print("执行中止：CLI 异常退出，已生成中止报告，禁止重跑", flush=True)
                 return 0
@@ -2772,8 +3409,9 @@ def launch(batch, a, run, attempt, resume, ev):
             return code
         if not ok_resp:
             if not batch.get("allow_rerun", False):
+                exhaust_note = "\n- startup transient network retries exhausted" if startup_exhausted else ""
                 with open(ev / "report-abort.md", "a") as f:
-                    f.write(f"# 执行中止报告\n\n- assistant error ({res['error_class']}): `{err_msg}`\n- 治理结论: BLOCKED（禁止重跑）\n\n")
+                    f.write(f"# 执行中止报告\n\n- assistant error ({res['error_class']}): `{err_msg}`{exhaust_note}\n- 治理结论: BLOCKED（禁止重跑）\n\n")
                 meta(session=session or a.session, started=True, finished=True)
                 print(f"执行中止：模型未正常完成（{err_msg[:120]}），禁止重跑", flush=True)
                 return 0

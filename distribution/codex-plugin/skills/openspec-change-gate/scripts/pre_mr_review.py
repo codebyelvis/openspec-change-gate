@@ -23,8 +23,23 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable
+
+DEFAULT_DUAL_COLD_START_STAGGER_SEC = 1.2
+
+
+def _resolve_dual_cold_start_stagger_sec(stagger_sec: float | None = None) -> float:
+    if stagger_sec is not None:
+        return max(0.0, float(stagger_sec))
+    raw = (os.environ.get("AUTOLOOP_DUAL_COLD_START_STAGGER_SEC") or "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return DEFAULT_DUAL_COLD_START_STAGGER_SEC
 
 _RISK_CLASSIFIER_MOD: Any | None = None
 
@@ -1794,6 +1809,7 @@ def run_dual_pre_mr_review(
     user_constraints: str = "",
     agent_assumptions: str = "",
     scope_update_note: str = "",
+    cold_start_stagger_sec: float | None = None,
 ) -> dict[str, Any]:
     """Orchestrate Reviewer A || Reviewer B -> Arbiter with deterministic validation & bounded supplement."""
     pre_mr_dir = raw / "pre-mr"
@@ -1882,8 +1898,11 @@ def run_dual_pre_mr_review(
         "然后独立闭合 Spec 与 Standards 轴。"
     )
 
+    stagger_sec = _resolve_dual_cold_start_stagger_sec(cold_start_stagger_sec)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         fut_a = pool.submit(_run_blind_role, "reviewer_a", focus_a)
+        if stagger_sec > 0:
+            time.sleep(stagger_sec)
         fut_b = pool.submit(_run_blind_role, "reviewer_b", focus_b)
         res_a = fut_a.result()
         res_b = fut_b.result()

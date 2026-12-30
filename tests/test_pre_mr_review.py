@@ -1583,6 +1583,59 @@ class PreMrReviewUnitTests(unittest.TestCase):
             self.assertEqual(res_thresh["unresolved_high_severity_count"], 1)
             self.assertFalse(res_thresh["auto_repair_allowed"])
 
+    def test_dual_cold_start_stagger_default_1_2s_between_reviewer_a_and_b(self) -> None:
+        self.assertEqual(pre_mr.DEFAULT_DUAL_COLD_START_STAGGER_SEC, 1.2)
+        files = ["src/SnapshotPageService.java"]
+        events: list[str] = []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            raw = Path(tmp) / "raw"
+            (root / "src").mkdir(parents=True)
+            raw.mkdir(parents=True)
+            (root / "src" / "SnapshotPageService.java").write_text("class SnapshotPageService {}\n", encoding="utf-8")
+            (raw / "git.changed_files.txt").write_text("M\tsrc/SnapshotPageService.java\n", encoding="utf-8")
+
+            def fake_invoke(role: str, prompt: str, resume: str | None, is_arbiter: bool, fallback_prompt: str | None = None):
+                events.append(f"start:{role}")
+                if role in ("reviewer_a", "reviewer_b"):
+                    return 0, f"s-{role}", f"```json\n{json.dumps(_sample_blind_payload(files, []), ensure_ascii=False)}\n```", ""
+                arb = {
+                    "role": "arbiter",
+                    "reviewed_files": files,
+                    "hunt_summary": "hunt: n/a",
+                    "verification_summary": "ok",
+                    "findings": [],
+                    "reviewer_a_dispositions": [],
+                    "reviewer_b_dispositions": [],
+                }
+                return 0, "s-arb", f"```json\n{json.dumps(arb, ensure_ascii=False)}\n```", ""
+
+            def fake_sleep(sec: float) -> None:
+                events.append(f"sleep:{sec}")
+
+            orig_env = os.environ.pop("AUTOLOOP_DUAL_COLD_START_STAGGER_SEC", None)
+            try:
+                with mock.patch.object(pre_mr.time, "sleep", side_effect=fake_sleep) as sleep_mock:
+                    res = pre_mr.run_dual_pre_mr_review(
+                        batch_id="b-stagger",
+                        raw=raw,
+                        work_cwd=root,
+                        req_path="",
+                        accept_text="stagger test",
+                        hunt_ref=str(REPO_ROOT / "references" / "autoloop-review-hunt.md"),
+                        snap_meta={},
+                        require_real_chain=False,
+                        invoke_role=fake_invoke,
+                    )
+                sleep_mock.assert_called_once_with(1.2)
+                self.assertIn("sleep:1.2", events)
+                self.assertLess(events.index("sleep:1.2"), events.index("start:reviewer_b"))
+                self.assertTrue(res["text"].startswith("AUTOLOOP_VERDICT: PASS"), res["text"][:200])
+            finally:
+                if orig_env is not None:
+                    os.environ["AUTOLOOP_DUAL_COLD_START_STAGGER_SEC"] = orig_env
+
 
 if __name__ == "__main__":
     unittest.main()
